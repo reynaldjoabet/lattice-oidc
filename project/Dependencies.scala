@@ -7,7 +7,7 @@ object Dependencies {
     // --- ZIO ecosystem ---
     val zio        = "2.1.27"
     val zioJson    = "1.1.3"
-    val zioHttp    = "3.11.6"
+    val zioHttp    = "3.12.0"
     val zioLogging = "2.5.4"
     val zioConfig  = "4.1.2"
     val zioSchema  = "1.9.2"
@@ -28,7 +28,7 @@ object Dependencies {
     // --- FP ---
     val catsEffect      = "3.7.1"
     val fs2             = "3.16.0"
-    val fs2Kafka        = "4.2.0"
+    val fs2Kafka        = "4.2.1"
     val chimney         = "2.1.1"
     val iron            = "3.4.1"
     val uuidGenerator   = "5.2.0"
@@ -43,7 +43,7 @@ object Dependencies {
     val skunk    = "2.0.0-RC3"
     val hikaricp = "7.1.0"
     val flyway   = "13.12.2"
-    val postgres = "42.7.14"
+    val postgres = "42.7.15"
     // Jakarta Persistence (JPA) annotations, for the Keycloak entities in docs/keycloak.
     val jakartaPersistence = "3.2.0"
     // Hibernate ORM: the JPA implementation.
@@ -69,7 +69,7 @@ object Dependencies {
 
     // --- Cache ---
     val caffeine = "3.3.1"
-    val jedis    = "8.0.2"
+    val jedis    = "8.1.0"
 
     // --- Directory ---
     val unboundid = "7.0.6"
