@@ -12,8 +12,10 @@ import java.util.Optional;
  * and carry their value as JSON (see {@code JsonHelpers}). An entry may be bound to a browser
  * ({@code owner}) and indexed by account ({@code subject}).
  *
- * <p>Implementations: {@link InMemoryEphemeralStore} (one server, development and tests) and the
- * PostgreSQL store ({@code lattice.storage = postgres}).
+ * <p>Implementations: {@link InMemoryEphemeralStore} (one server, development and tests), the
+ * PostgreSQL store ({@code lattice.storage = postgres}) and the Redis store ({@code
+ * lattice.short-lived-state = redis}). ShortLivedStoresContract in the tests holds all three to the
+ * same behaviour.
  */
 @ImplementedBy(InMemoryEphemeralStore.class)
 public interface EphemeralStore {
@@ -31,7 +33,7 @@ public interface EphemeralStore {
   /** Removes and returns the entry in one step: of two concurrent callers, only one gets it. */
   Optional<Entry> take(String namespace, String key);
 
-  /** The account's unexpired entries in a namespace, oldest first. */
+  /** The account's unexpired entries in a namespace, soonest to expire first. */
   List<Entry> bySubject(String namespace, String subject);
 
   void delete(String namespace, String key);

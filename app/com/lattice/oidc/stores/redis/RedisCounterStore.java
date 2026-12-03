@@ -75,9 +75,14 @@ public final class RedisCounterStore implements CounterStore {
         .count();
   }
 
-  /** Keys of counters starting with {@code prefix}. Glob characters in it are escaped. */
+  /** {@code text} as a literal inside a SCAN pattern: glob characters escaped. */
+  static String glob(String text) {
+    return text.replaceAll("([*?\\[\\]\\\\])", "\\\\$1");
+  }
+
+  /** Keys of counters starting with {@code prefix}. */
   private List<String> scan(String prefix) {
-    String pattern = counterKey(prefix).replaceAll("([*?\\[\\]\\\\])", "\\\\$1") + "*";
+    String pattern = glob(counterKey(prefix)) + "*";
     ScanParams params = new ScanParams().match(pattern).count(1_000);
     List<String> keys = new ArrayList<>();
     String cursor = ScanParams.SCAN_POINTER_START;

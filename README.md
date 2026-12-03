@@ -836,8 +836,15 @@ How the cache stays correct:
 | --- | --- | --- |
 | `lattice.redis.url` | `REDIS_URL` | `redis://localhost:6379` (use `rediss://` for TLS, `redis://:password@host:6379` for a password) |
 | `lattice.redis.key-prefix` | `REDIS_KEY_PREFIX` | `lattice:` (lets several deployments share one Redis) |
+| `lattice.redis.pool-size` | `REDIS_POOL_SIZE` | 32 connections per server |
+| `lattice.redis.pool-wait` | | 2 seconds: how long a request waits for a free connection when all are busy, then fails |
+| `lattice.redis.connect-timeout`, `lattice.redis.timeout` | | 2 seconds each: to connect, and for one command |
 
 PostgreSQL and Redis are both checked at startup, so a wrong address stops the server at startup instead of the first sign-in.
+
+Every wait on Redis is bounded. Jedis's own defaults are 8 connections and an unlimited wait for a free one, so without these settings a slow Redis would hold request threads until it recovered. The connections are named `lattice` in Redis's `CLIENT LIST`.
+
+The three stores (in memory, PostgreSQL and Redis) behave the same way: one set of contract tests (`ShortLivedStoresContract`) runs against each, Redis in a Valkey container started by Testcontainers.
 
 ### Sign-in and account security
 

@@ -13,8 +13,11 @@ import org.slf4j.LoggerFactory;
 import play.inject.ApplicationLifecycle;
 import redis.clients.jedis.CommandObject;
 import redis.clients.jedis.Connection;
+import redis.clients.jedis.ConnectionPoolConfig;
+import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.executors.CommandExecutor;
+import redis.clients.jedis.util.JedisURIHelper;
 import redis.clients.jedis.util.Pool;
 
 /**
@@ -22,6 +25,10 @@ import redis.clients.jedis.util.Pool;
  * redis://:password@host:6379} or {@code rediss://} for TLS). It is checked with a PING at startup,
  * so a wrong address stops the server at startup instead of the first sign-in. All keys start with
  * {@code lattice.redis.key-prefix}, so one Redis can serve several deployments.
+ *
+ * <p>Every wait is bounded: a request that finds all {@code pool-size} connections busy waits at
+ * most {@code pool-wait}, and a command at most {@code timeout}. Jedis's own defaults are 8
+ * connections and an unlimited wait, so a slow Redis would otherwise hold request threads forever.
  */
 @Singleton
 public final class RedisConnection {
@@ -33,6 +40,28 @@ public final class RedisConnection {
 
   @Inject
   public RedisConnection(Config config, ApplicationLifecycle lifecycle, Metrics metrics) {
+    Config redis = config.getConfig("lattice.redis");
+    URI uri = URI.create(redis.getString("url"));
+    if (!JedisURIHelper.isValid(uri)) {
+      throw new IllegalArgumentException(
+          "lattice.redis.url must be redis://[user:password@]host:port[/database] or rediss://...");
+    }
+    DefaultJedisClientConfig.Builder connection =
+        DefaultJedisClientConfig.builder()
+            .user(JedisURIHelper.getUser(uri))
+            .password(JedisURIHelper.getPassword(uri))
+            .database(JedisURIHelper.getDBIndex(uri))
+            .ssl(JedisURIHelper.isRedisSSLScheme(uri))
+            .protocol(JedisURIHelper.getRedisProtocol(uri))
+            .connectionTimeoutMillis(millis(redis, "connect-timeout"))
+            .socketTimeoutMillis(millis(redis, "timeout"))
+            // Shown by CLIENT LIST, so operators can tell Lattice's connections apart.
+            .clientName("lattice");
+    ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
+    poolConfig.setMaxTotal(redis.getInt("pool-size"));
+    poolConfig.setMaxIdle(redis.getInt("pool-size"));
+    poolConfig.setMaxWait(redis.getDuration("pool-wait"));
+    poolConfig.setBlockWhenExhausted(true);
     // Every command goes through one executor; wrapping it times them all (lattice_redis_commands).
     this.client =
         new RedisClient.Builder() {
@@ -40,8 +69,11 @@ public final class RedisConnection {
           protected CommandExecutor createDefaultCommandExecutor() {
             return new TimedCommandExecutor(super.createDefaultCommandExecutor(), metrics);
           }
-        }.fromURI(URI.create(config.getString("lattice.redis.url"))).build();
-    this.prefix = config.getString("lattice.redis.key-prefix");
+        }.hostAndPort(JedisURIHelper.getHostAndPort(uri))
+            .clientConfig(connection.build())
+            .poolConfig(poolConfig)
+            .build();
+    this.prefix = redis.getString("key-prefix");
     Pool<Connection> pool = client.getPool();
     Gauge.builder("lattice.redis.connections", pool, Pool::getNumActive)
         .description("Redis connections")
@@ -60,7 +92,15 @@ public final class RedisConnection {
           return CompletableFuture.completedFuture(null);
         });
     client.ping();
-    LOG.info("Redis ready (key prefix \"{}\")", prefix);
+    LOG.info(
+        "Redis ready at {} (key prefix \"{}\", up to {} connections)",
+        JedisURIHelper.getHostAndPort(uri),
+        prefix,
+        poolConfig.getMaxTotal());
+  }
+
+  private static int millis(Config config, String path) {
+    return Math.toIntExact(config.getDuration(path).toMillis());
   }
 
   /** Times each command by its name (GET, SET, EVAL, ...) and outcome. */
