@@ -47,7 +47,7 @@ object Dependencies {
     // Jakarta Persistence (JPA) annotations, for the Keycloak entities in docs/keycloak.
     val jakartaPersistence = "3.2.0"
     // Hibernate ORM: the JPA implementation.
-    val hibernate = "7.4.17.Final"
+    val hibernate = "7.4.18.Final"
     // A real PostgreSQL for the storage tests, in Docker.
     val testcontainers = "2.0.5"
 
@@ -56,7 +56,7 @@ object Dependencies {
     val bouncycastle     = "1.87"
     val password4j       = "1.8.4"
     val auth0            = "4.6.2"
-    val nimbusJoseJwt    = "10.11"
+    val nimbusJoseJwt    = "10.11.1"
     val nimbusOauth2Oidc = "11.39.1"
     val vault            = "5.1.0"
     val authlete         = "4.52"
@@ -72,7 +72,7 @@ object Dependencies {
     val jedis    = "8.1.0"
 
     // --- Directory ---
-    val unboundid = "7.0.6"
+    val unboundid = "7.0.7"
 
     // --- Mail ---
     val jakartaMail = "2.1.5"
@@ -89,7 +89,7 @@ object Dependencies {
 
     // --- Observability ---
     val micrometer = "1.18.0"
-    val datadog    = "2.62.0"
+    val datadog    = "2.63.0"
     val kamon      = "2.8.1"
     val otel4s     = "1.2.0"
 
