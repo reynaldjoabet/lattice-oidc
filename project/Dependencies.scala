@@ -34,7 +34,7 @@ object Dependencies {
     val uuidGenerator   = "5.2.0"
     val hedgehog        = "0.15.1"
     val scalacheck      = "1.20.0"
-    val munit           = "1.3.6"
+    val munit           = "1.3.7"
     val munitCatsEffect = "2.2.1"
 
     // --- DB ---
@@ -59,13 +59,13 @@ object Dependencies {
     val nimbusJoseJwt    = "10.11.1"
     val nimbusOauth2Oidc = "11.39.1"
     val vault            = "5.1.0"
-    val authlete         = "4.52"
+    val authlete         = "4.54"
     val webauthn         = "2.10.1"
 
     // --- Logging ---
     val scribe  = "3.19.1"
     val slf4j   = "2.0.20"
-    val logback = "1.6.8"
+    val logback = "1.6.10"
 
     // --- Cache ---
     val caffeine = "3.3.1"
@@ -88,7 +88,7 @@ object Dependencies {
     val snakeyaml        = "2.7"
 
     // --- Observability ---
-    val micrometer = "1.18.0"
+    val micrometer = "1.18.1"
     val datadog    = "2.63.0"
     val kamon      = "2.8.1"
     val otel4s     = "1.2.0"
@@ -98,7 +98,7 @@ object Dependencies {
 
     // --- Cloud ---
     val awsV2         = "2.59.4"
-    val azureIdentity = "1.19.0"
+    val azureIdentity = "1.19.1"
     val azureKv       = "4.13.0"
 
   }
