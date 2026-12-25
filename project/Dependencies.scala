@@ -5,34 +5,34 @@ object Dependencies {
   private object Versions {
 
     // --- ZIO ecosystem ---
-    val zio        = "2.1.27"
+    val zio        = "2.1.28"
     val zioJson    = "1.1.3"
-    val zioHttp    = "3.12.0"
-    val zioLogging = "2.5.4"
-    val zioConfig  = "4.1.2"
+    val zioHttp    = "3.12.1"
+    val zioLogging = "2.5.5"
+    val zioConfig  = "4.1.3"
     val zioSchema  = "1.9.2"
     val zioKafka   = "4.2.0"
 
     // --- HTTP ---
     val http4s  = "0.23.39"
-    val sttp4   = "4.1.3"
-    val tapir   = "1.14.1"
+    val sttp4   = "4.2.0"
+    val tapir   = "1.14.5"
     val jsonRpc = "0.2.0"
 
     // --- JSON ---
-    val jsoniter  = "2.43.0"
+    val jsoniter  = "2.45.0"
     val circe     = "0.14.17"
-    val jackson3  = "3.3.0"
+    val jackson3  = "3.3.1"
     val jsonSmart = "2.6.1"
 
     // --- FP ---
     val catsEffect      = "3.7.1"
     val fs2             = "3.16.0"
     val fs2Kafka        = "4.3.0"
-    val chimney         = "2.1.2"
+    val chimney         = "2.1.3"
     val iron            = "3.4.1"
-    val uuidGenerator   = "5.2.0"
-    val hedgehog        = "0.15.1"
+    val uuidGenerator   = "5.2.1"
+    val hedgehog        = "0.16.0"
     val scalacheck      = "1.20.0"
     val munit           = "1.3.7"
     val munitCatsEffect = "2.2.1"
@@ -42,7 +42,7 @@ object Dependencies {
     val magnum   = "2.0.0-M4"
     val skunk    = "2.0.0-RC3"
     val hikaricp = "7.1.0"
-    val flyway   = "13.12.2"
+    val flyway   = "13.15.0"
     val postgres = "42.7.15"
     // Jakarta Persistence (JPA) annotations, for the Keycloak entities in docs/keycloak.
     val jakartaPersistence = "3.2.0"
@@ -52,14 +52,14 @@ object Dependencies {
     val testcontainers = "2.0.5"
 
     // --- Security ---
-    val jwtScala         = "12.0.0"
+    val jwtScala         = "12.2.1"
     val bouncycastle     = "1.87"
     val password4j       = "1.8.4"
     val auth0            = "4.6.2"
     val nimbusJoseJwt    = "10.11.1"
     val nimbusOauth2Oidc = "11.39.1"
     val vault            = "5.1.0"
-    val authlete         = "4.54"
+    val authlete         = "4.55"
     val webauthn         = "2.10.1"
 
     // --- Logging ---
@@ -79,7 +79,7 @@ object Dependencies {
     val angusMail   = "2.0.5"
 
     // --- QR codes ---
-    val zxing = "3.5.4"
+    val zxing = "3.6.0"
 
     // --- Validation, scheduling, YAML ---
     val validationApi    = "2.0.1.Final"
@@ -91,15 +91,15 @@ object Dependencies {
     val micrometer = "1.18.1"
     val datadog    = "2.63.0"
     val kamon      = "2.8.1"
-    val otel4s     = "1.2.0"
+    val otel4s     = "1.3.0"
 
     // --- Config ---
-    val pureconfig = "0.17.11"
+    val pureconfig = "0.17.12"
 
     // --- Cloud ---
-    val awsV2         = "2.59.4"
+    val awsV2         = "2.61.7"
     val azureIdentity = "1.19.1"
-    val azureKv       = "4.13.0"
+    val azureKv       = "4.13.2"
 
   }
 

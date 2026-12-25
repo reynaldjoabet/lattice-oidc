@@ -28,11 +28,11 @@ Global / mcpDisableInCI := true        // default: true; set false to allow star
 Global / mcpPort        := Some(5010)  // default: None (stdio only); the MCP client connects over HTTP
 Global / mcpHost        := "127.0.0.1" // default: loopback only; only with mcpPort
 
-val jacksonVersion = "2.23.0"
+val jacksonVersion = "2.23.1"
 
 // Jackson 3 moved to the tools.jackson.* org. It coexists with the Jackson 2 family above, which
 // stays pinned because Play and Pekko are still Jackson 2 libraries.
-val jackson3Version = "3.3.0"
+val jackson3Version = "3.3.1"
 
 val jacksonLibs = Seq(
   "com.fasterxml.jackson.core"       % "jackson-core",
