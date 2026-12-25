@@ -1,6 +1,7 @@
 package com.lattice.oidc.stores.jpa;
 
 import com.lattice.oidc.stores.postgres.PostgresDatabase;
+import com.typesafe.config.Config;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.persistence.EntityManager;
@@ -10,6 +11,7 @@ import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.ValidationMode;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
+import org.hibernate.SessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import play.inject.ApplicationLifecycle;
@@ -33,7 +35,7 @@ public final class JpaDatabase {
   private final EntityManagerFactory factory;
 
   @Inject
-  public JpaDatabase(PostgresDatabase database, ApplicationLifecycle lifecycle) {
+  public JpaDatabase(PostgresDatabase database, Config config, ApplicationLifecycle lifecycle) {
     this.factory =
         new PersistenceConfiguration("lattice")
             // One entity per table in conf/db/migration, all validated against the schema at
@@ -60,6 +62,11 @@ public final class JpaDatabase {
             // Hibernate uses this pool rather than opening connections of its own.
             .property("hibernate.connection.datasource", database.dataSource())
             .property("hibernate.hbm2ddl.auto", "validate")
+            // Statement counts, for tests that check how many queries an operation makes. Off in
+            // production: Hibernate then keeps no statistics at all.
+            .property(
+                "hibernate.generate_statistics",
+                config.getBoolean("lattice.postgres.count-statements"))
             .createEntityManagerFactory();
     // Registered after the pool's stop hook, so it runs first: the factory closes before the pool.
     lifecycle.addStopHook(
@@ -71,6 +78,14 @@ public final class JpaDatabase {
   }
 
   /** A duration as seconds, for {@code make_interval(secs => ?)} in native SQL. */
+  /**
+   * Statements sent to PostgreSQL so far, when {@code lattice.postgres.count-statements} is on (for
+   * tests); otherwise always 0.
+   */
+  public long statements() {
+    return factory.unwrap(SessionFactory.class).getStatistics().getPrepareStatementCount();
+  }
+
   static double seconds(java.time.Duration duration) {
     return duration.toMillis() / 1000.0;
   }

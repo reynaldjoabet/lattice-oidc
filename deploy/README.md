@@ -133,16 +133,17 @@ The DNS record for `LATTICE_DOMAIN` must point at the host, with ports 80 and 44
 - **`/metrics`:** Caddy answers 404 for it. Prometheus scrapes Lattice directly, with the bearer token passed as a Compose secret.
 - **Valkey:** an open-source fork of Redis, holding only short-lived state, so nothing is persisted. A restart loses pending sign-ins and rate-limit counters, never accounts or sessions.
 - **Backups:** back up the `postgres-data` volume, for example with `docker compose exec postgres pg_dump -U lattice lattice`. Caddy's certificates are in `caddy-data`.
-- **Upgrading PostgreSQL:** a new major version can't read an older one's data, and `postgres:18` refuses a volume from 17 or earlier with an error instead of starting. To move a volume from 17 to 18, dump it while the old version is still running, then restore the dump into a new volume, before starting Lattice:
+- **Database migrations:** the `migrate` service runs `bin/migrate-database` on every `docker compose up`, and Lattice starts only after it has finished successfully. Lattice itself only checks the schema (`lattice.postgres.migrations = check` in `production.conf`).
+- **Upgrading PostgreSQL:** a new major version can't read an older one's data. `postgres:19` refuses a volume from 18 or earlier and stops, naming the old data (for example `/var/lib/postgresql/18/docker`); nothing is changed or lost. To move a volume to a new major version, dump it while the old version is still running, then restore the dump into a new volume, before starting Lattice:
 
   ```sh
   docker compose exec -T postgres pg_dump -U lattice lattice > lattice.sql   # keep this safe
   docker compose down
   docker volume rm lattice_postgres-data                                     # deletes the old data
-  # Update compose.yaml to postgres:18, with the volume at /var/lib/postgresql.
+  # Update the postgres image in compose.yaml (and TestPostgres.IMAGE) to the new version.
   docker compose up -d --no-deps postgres                                    # wait until it's healthy
   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U lattice -d lattice < lattice.sql
-  docker compose up -d
+  docker compose up -d                                                      # migrate runs any new migrations
   ```
 
 ## Kubernetes
@@ -163,7 +164,8 @@ kubectl apply -k .
 **What the base sets up:**
 - **Security:** a namespace that enforces the `restricted` Pod Security Standard, and a ServiceAccount with no API token. The pod runs as UID 1001 with a read-only root filesystem, no capabilities and the default seccomp profile, and `/tmp` is an `emptyDir`.
 - **Probes:**
-  - A startup probe gives the JVM and Flyway's migrations three minutes.
+  - An init container (`migrate`) runs `bin/migrate-database` before the server starts; the server only checks the schema. Each migration also works with the previous release, so old pods keep serving during a rollout.
+  - A startup probe gives the JVM three minutes.
   - Liveness uses `/health/live`.
   - Readiness uses `/health/ready`, which is up once the app has started. It deliberately doesn't check Authlete, PostgreSQL or Redis. They're shared by every replica, so an outage would make all of them unready at once, and users would get the gateway's error instead of Lattice's "temporarily unavailable" page (a 503 with `Retry-After`).
   - `/health/dependencies` reports each dependency, with a 503 if any is down. It's for monitoring, not for probes. Alert on the metric `lattice_dependency_up{dependency}` (1 or 0), for example `min_over_time(lattice_dependency_up[2m]) == 0`.

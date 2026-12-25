@@ -8,7 +8,9 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -89,6 +91,11 @@ public final class CachingSessionStore implements SessionStore {
   @Override
   public Set<String> clients(String id) {
     return store.clients(id);
+  }
+
+  @Override
+  public Map<String, Set<String>> clients(Collection<String> ids) {
+    return store.clients(ids);
   }
 
   @Override

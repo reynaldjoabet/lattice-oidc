@@ -15,7 +15,7 @@
 #   BASE_URL=https://login.example.com START_SERVER=no perf/run.sh   # an already running deployment
 #
 # Needs oha (brew install oha), curl and python3; for INSTANCES > 1 also haproxy (or nginx),
-# postgres and redis-server (brew install haproxy postgresql@18 redis). Results: perf/results/<time>.md.
+# postgres and redis-server (brew install haproxy postgresql@19 redis). Results: perf/results/<time>.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -93,11 +93,11 @@ if [ "$START_SERVER" = "yes" ]; then
   elif [ "$USE_DATABASE" = "yes" ] && [ "${SHARED_STATE:-database}" = "database" ] && [ "${EXTERNAL_STATE:-no}" != "yes" ]; then
     # Several servers only work if they share their state: sign-ins, sessions and counters.
     for tool in postgres initdb pg_ctl createdb redis-server; do
-      command -v "$tool" >/dev/null || { echo "$tool is needed for INSTANCES > 1 (brew install postgresql@18 redis)" >&2; exit 1; }
+      command -v "$tool" >/dev/null || { echo "$tool is needed for INSTANCES > 1 (brew install postgresql@19 redis)" >&2; exit 1; }
     done
     initdb --version >/dev/null 2>&1 || {
       echo "PostgreSQL's tools don't run here (often a missing library after a Homebrew update)." >&2
-      echo "Fix it (for example: brew reinstall postgresql@18), or run without a database:" >&2
+      echo "Fix it (for example: brew reinstall postgresql@19), or run without a database:" >&2
       echo "  SHARED_STATE=none INSTANCES=$INSTANCES perf/run.sh" >&2
       exit 1
     }

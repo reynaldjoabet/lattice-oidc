@@ -5,8 +5,11 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -75,15 +78,21 @@ public final class JpaSessionStore implements SessionStore {
 
   @Override
   public void touch(String id, Instant now, Duration interval) {
-    // One bulk update: writes only when the last recorded activity is older than the interval.
+    // One statement, and only when the last recorded activity is older than the interval. Native
+    // SQL for date_bin: the rounded time changes once per 15 minutes, and last_seen_at has no
+    // index,
+    // so most of these updates rewrite no index (see V6__session_last_seen_bucket.sql).
     database.transaction(
         em ->
-            em.createQuery(
-                    "update SessionEntity s set s.lastSeenAt = :now where s.id = :id and"
-                        + " s.lastSeenAt < :since")
-                .setParameter("now", now)
-                .setParameter("id", id)
-                .setParameter("since", now.minus(interval))
+            em.createNativeQuery(
+                    """
+                    UPDATE sessions
+                    SET last_seen_at = ?1, last_seen_bucket = date_bin('15 minutes', ?1, created_at)
+                    WHERE id = ?2 AND last_seen_at < ?3
+                    """)
+                .setParameter(1, now)
+                .setParameter(2, id)
+                .setParameter(3, now.minus(interval))
                 .executeUpdate());
   }
 
@@ -101,7 +110,8 @@ public final class JpaSessionStore implements SessionStore {
                     em.createNativeQuery(
                             """
                             DELETE FROM sessions WHERE id = ?1
-                            RETURNING id, subject, user_agent, ip, method, created_at, last_seen_at, expires_at, remember_me
+                            RETURNING id, subject, user_agent, ip, method, created_at, last_seen_at, last_seen_bucket, expires_at,
+                                      remember_me
                             """,
                             SessionEntity.class)
                         .setParameter(1, id))
@@ -153,6 +163,29 @@ public final class JpaSessionStore implements SessionStore {
                         String.class)
                     .setParameter("id", id)
                     .getResultList()));
+  }
+
+  @Override
+  public Map<String, Set<String>> clients(Collection<String> ids) {
+    if (ids.isEmpty()) {
+      return Map.of();
+    }
+    return database.transaction(
+        em -> {
+          Map<String, Set<String>> clients = new LinkedHashMap<>();
+          em.createQuery(
+                  "select c.sessionId, c.clientIdentifier from SessionClientEntity c where"
+                      + " c.sessionId in :ids order by c.sessionId, c.clientIdentifier",
+                  Object[].class)
+              .setParameter("ids", ids)
+              .getResultStream()
+              .forEach(
+                  row ->
+                      clients
+                          .computeIfAbsent((String) row[0], id -> new LinkedHashSet<>())
+                          .add((String) row[1]));
+          return clients;
+        });
   }
 
   @Override

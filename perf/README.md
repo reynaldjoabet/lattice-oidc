@@ -245,7 +245,7 @@ INSTANCES=3 SCENARIOS="signin-page failover" perf/run.sh   # also kills a server
 PROXY=haproxy perf/run.sh                                  # one server behind the proxy
 ```
 
-Needs `haproxy` or `nginx`, and for `SHARED_STATE=database` also `postgres`, `initdb`, `pg_ctl`, `createdb` and `redis-server` (`brew install haproxy postgresql@18 redis`). The report lists how many requests each server handled, which shows whether the balancing was even.
+Needs `haproxy` or `nginx`, and for `SHARED_STATE=database` also `postgres`, `initdb`, `pg_ctl`, `createdb` and `redis-server` (`brew install haproxy postgresql@19 redis`). The report lists how many requests each server handled, which shows whether the balancing was even.
 
 **The `failover` scenario** runs last. Halfway through, it kills one server and counts the requests that failed. It needs `INSTANCES` of 2 or more.
 

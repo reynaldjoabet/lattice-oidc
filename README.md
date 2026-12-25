@@ -724,7 +724,7 @@ com.lattice.oidc
 │                  RedirectUris, Thumbprints, EcdsaSignatures, Webhooks, AuditService, ...
 ├── stores/        store interfaces with in-memory implementations
 │   ├── jpa/       PostgreSQL implementations: JPA entities and stores (Hibernate ORM)
-│   ├── postgres/  the connection pool and Flyway (PostgresDatabase), and StorageCleanup
+│   ├── postgres/  connection pool, migrations (PostgresDatabase, MigrateDatabase), cleanup
 │   └── redis/     Redis short-lived state and counters
 ├── cache/         read cache for users and sessions, and its invalidation bus
 ├── client/        Authlete Play WS client, ServerMetadata
@@ -771,9 +771,15 @@ sbt 2 writes build output under `target/out/jvm/scala-<version>/<project>/`. A `
 With `postgres`:
 - **Kept durably:** accounts, passkeys, identity links and Open Banking consents.
 - **Shared between servers:** login sessions, pending sign-ins, password reset links, CIBA requests, native SSO device secrets, sign-in alerts and the rate-limit counters. Any server can continue a flow another one started, so no sticky sessions are needed.
-- **Schema:** created and migrated at startup by Flyway (`conf/db/migration`). A wrong URL or password stops the server at startup, not at the first sign-in.
+- **Schema:** PostgreSQL 19, migrated by Flyway (`conf/db/migration`). Who migrates is `lattice.postgres.migrations`:
+  - `check` (production): the deployment runs `bin/migrate-database` first (the `migrate` service in Compose, the init container in Kubernetes), and the server only checks the schema. It refuses to start when a migration it needs is missing or failed, and accepts a schema a newer release migrated, so a rollback still starts. Each migration also works with the release before it, so old and new servers can run side by side during a deployment.
+  - `apply` (the default, for development and tests): the server migrates at startup.
+  - Migrations wait at most 5 seconds for a lock, and indexes on tables in use are built `CONCURRENTLY`.
+  - A wrong URL or password stops the server at startup, not at the first sign-in.
 - **Access:** through JPA, with Hibernate ORM on the same connection pool (`stores/jpa`). Hibernate never changes the schema; at startup it checks every entity against the tables Flyway created, and a mismatch stops the server. Operations that must be atomic stay single statements: JPQL bulk updates, or native SQL where JPQL has none (`ON CONFLICT` upserts, `DELETE … RETURNING` for single-use entries and logouts, the rate-limit counter's increment).
-- **Cleanup:** every server deletes expired rows every `lattice.postgres.cleanup-interval` (1 minute).
+- **Limits on every connection:** a statement may take 30 seconds (`statement-timeout`), a wait for a lock 5 seconds (`lock-timeout`), and a transaction left open without a statement is ended after 60 seconds (`idle-in-transaction-timeout`), releasing its locks.
+- **Sessions' "last seen":** recorded at most once a minute per session. `last_seen_at` has no index, so most of these updates rewrite no index; the cleanup finds idle sessions through `last_seen_bucket`, the same time rounded down to 15 minutes, and the exact time decides.
+- **Cleanup:** every server deletes expired rows every `lattice.postgres.cleanup-interval` (1 minute), 1,000 rows per statement and at most 100 statements per table and run. Rows another server is deleting are skipped (`FOR UPDATE SKIP LOCKED`), so servers don't wait for each other.
 - **Same secret everywhere:** every server must use the same `APPLICATION_SECRET`, because it signs the session cookie.
 
 | Setting | Environment variable | Default |
@@ -782,6 +788,8 @@ With `postgres`:
 | `lattice.postgres.username` | `DATABASE_USERNAME` | `lattice` |
 | `lattice.postgres.password` | `DATABASE_PASSWORD` | empty |
 | `lattice.postgres.maximum-pool-size` | `DATABASE_POOL_SIZE` | 10 |
+| `lattice.postgres.migrations` | `DATABASE_MIGRATIONS` | `apply`; `check` in `deploy/config/production.conf` |
+| `lattice.postgres.statement-timeout`, `lock-timeout`, `idle-in-transaction-timeout` | | 30 s, 5 s, 60 s |
 
 With `lattice.demo-users` on, the demo accounts are added only to an empty `users` table, so a real database is never changed.
 
@@ -789,7 +797,7 @@ With `lattice.demo-users` on, the demo accounts are added only to an empty `user
 
 The PostgreSQL store tests (`test/com/lattice/oidc/stores/postgres`) run against a real PostgreSQL in Docker, started by [Testcontainers](https://testcontainers.com). Docker must be running, or they fail with a message saying so; the other tests don't need it.
 
-- **Same PostgreSQL as production.** `TestPostgres.IMAGE` is `postgres:18`, the image `deploy/compose/compose.yaml` runs. Change both together.
+- **Same PostgreSQL as production.** `TestPostgres.IMAGE` is the image `deploy/compose/compose.yaml` runs, PostgreSQL 19, pinned by tag and digest. Change both together.
 
 - **One container per test run.** `TestPostgres` keeps the container in a `static` field and starts it on first use, so every test class in the run shares it:
 
@@ -806,7 +814,7 @@ The PostgreSQL store tests (`test/com/lattice/oidc/stores/postgres`) run against
   }
   ```
 
-- **One database per test app.** `TestPostgres.newDatabase()` runs `CREATE DATABASE lattice_<random>` in that container. Each test app gets an empty database and runs the Flyway migrations on it at startup, as in production. Test classes that share an app use their own keys (`PostgresApp.unique`), so they don't interfere. A new database takes milliseconds; a new container takes a few seconds.
+- **One database per test app, copied from a migrated template.** The real migrations run once per test run, into a template database that then refuses connections (a database with an open connection can't be copied). `TestPostgres.newDatabase()` copies it with `CREATE DATABASE … TEMPLATE`, which takes milliseconds, and the test app starts in `check` mode, as production does. Test classes that share an app use their own keys (`PostgresApp.unique`), so they don't interfere. The container allows 300 connections, since every test app has a pool, and uses a random password, because Docker publishes its port.
 - **Not shared between runs.** `Test / fork := true` in `build.sbt` runs each `sbt --client test` in a new JVM, which starts its own container. Testcontainers' reuse mode could keep one container across runs, but it has to be enabled on each machine and nothing ever removes the container, which isn't worth the few seconds it saves.
 
 Testcontainers removes the container through Ryuk (`testcontainers/ryuk`), a small container it starts first:

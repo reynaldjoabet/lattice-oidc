@@ -21,10 +21,23 @@ final class PostgresApp {
   private PostgresApp() {}
 
   static Application start() {
-    Map<String, Object> config = new HashMap<>(TestPostgres.newDatabase());
+    return start(Map.of());
+  }
+
+  /** As {@link #start()}, with {@code extra} settings on top. */
+  static Application start(Map<String, Object> extra) {
+    return start(TestPostgres.newDatabase(), extra);
+  }
+
+  /**
+   * As {@link #start()}, on the database {@code database} (from {@link TestPostgres#newDatabase}).
+   */
+  static Application start(Map<String, Object> database, Map<String, Object> extra) {
+    Map<String, Object> config = new HashMap<>(database);
     config.put("lattice.demo-users", false);
     // Tests run the cleanup themselves; a scheduled run could delete rows while they count them.
     config.put("lattice.postgres.cleanup-interval", "1 day");
+    config.putAll(extra);
     Application app = app(new FakeAuthleteApi(), config);
     Helpers.start(app);
     return app;

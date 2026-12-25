@@ -265,8 +265,12 @@ public final class UserSessions {
   /** The account's active sessions, most recently used first. */
   public List<SessionInfo> sessionsOf(String subject) {
     Instant now = Instant.now();
-    return store.forSubject(subject).stream()
-        .filter(session -> !idle(session, now))
+    List<SessionStore.Session> active =
+        store.forSubject(subject).stream().filter(session -> !idle(session, now)).toList();
+    // One lookup for every session's clients, not one per session.
+    Map<String, Set<String>> clients =
+        store.clients(active.stream().map(SessionStore.Session::id).toList());
+    return active.stream()
         .map(
             session ->
                 new SessionInfo(
@@ -276,7 +280,7 @@ public final class UserSessions {
                     session.method(),
                     session.createdAt(),
                     session.lastSeenAt(),
-                    store.clients(session.id())))
+                    clients.getOrDefault(session.id(), Set.of())))
         .sorted(java.util.Comparator.comparing(SessionInfo::lastSeenAt).reversed())
         .toList();
   }

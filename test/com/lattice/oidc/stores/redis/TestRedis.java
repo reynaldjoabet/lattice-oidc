@@ -15,8 +15,9 @@ import org.testcontainers.containers.wait.strategy.Wait;
  */
 public final class TestRedis {
 
-  /** The image deploy/compose/compose.yaml runs; change both together. */
-  private static final String IMAGE = "valkey/valkey:9-alpine";
+  /** The image deploy/compose/compose.yaml runs, pinned by tag and digest; change both together. */
+  private static final String IMAGE =
+      "valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c";
 
   private static GenericContainer<?> server;
 

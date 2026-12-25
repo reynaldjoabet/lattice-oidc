@@ -53,6 +53,40 @@ spec:
               app.kubernetes.io/component: server
           matchLabelKeys:
             - pod-template-hash
+      # Applies the database migrations before the server starts; the server only checks the schema
+      # (lattice.postgres.migrations = check in production.conf). Each migration also works with
+      # the previous release, so old pods keep serving meanwhile, and Flyway runs one migration at a
+      # time when several pods start together.
+      initContainers:
+        - name: migrate
+          image: lattice-oidc # set by the overlay's `images`, like the server's
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/bin/tini", "--", "bin/migrate-database"]
+          args:
+            - -Dconfig.file=/etc/lattice/production.conf
+          envFrom:
+            - configMapRef:
+                name: lattice-env
+            - secretRef:
+                name: lattice-secrets
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lattice
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: lattice
           image: lattice-oidc # set by the overlay's `images`

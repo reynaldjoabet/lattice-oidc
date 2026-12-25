@@ -3,7 +3,10 @@ package com.lattice.oidc.stores;
 import com.google.inject.ImplementedBy;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -48,6 +51,22 @@ public interface SessionStore {
   void addClient(String id, String clientIdentifier);
 
   Set<String> clients(String id);
+
+  /**
+   * The clients of each session in {@code ids}, in one lookup; sessions without any are left out.
+   * Listing an account's sessions with their apps then costs the same number of queries however
+   * many sessions there are.
+   */
+  default Map<String, Set<String>> clients(Collection<String> ids) {
+    Map<String, Set<String>> clients = new LinkedHashMap<>();
+    for (String id : ids) {
+      Set<String> ofSession = clients(id);
+      if (!ofSession.isEmpty()) {
+        clients.put(id, ofSession);
+      }
+    }
+    return clients;
+  }
 
   /** Sessions that haven't passed {@code expiresAt} (for the operator console). */
   long countActive();

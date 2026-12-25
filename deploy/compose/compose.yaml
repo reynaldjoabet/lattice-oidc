@@ -111,8 +111,10 @@ services:
       start_period: 90s
     stop_grace_period: 40s # Play's coordinated shutdown drains in-flight requests
     depends_on:
-      postgres:
-        condition: service_healthy
+      # The schema is migrated before Lattice starts; Lattice only checks it
+      # (lattice.postgres.migrations = check in production.conf).
+      migrate:
+        condition: service_completed_successfully
       valkey:
         condition: service_healthy
     deploy:
@@ -122,8 +124,33 @@ services:
           cpus: "2"
     logging: *logging
 
+  # Applies the database migrations, then exits. Runs on every `docker compose up`; when there is
+  # nothing new it finishes in a second.
+  migrate:
+    image: ${LATTICE_IMAGE:-lattice-oidc:0.1.0-SNAPSHOT}
+    restart: "no"
+    <<: *hardening
+    entrypoint: ["/usr/bin/tini", "--", "bin/migrate-database"]
+    command: ["-Dconfig.file=/etc/lattice/production.conf"]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/lattice
+      DATABASE_USERNAME: lattice
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
+    volumes:
+      - ../config/production.conf:/etc/lattice/production.conf:ro
+    tmpfs:
+      - /tmp
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *logging
+
   postgres:
-    image: postgres:18
+    # Pinned by tag and digest. A new major version can't read the old data: see "Upgrading
+    # PostgreSQL" in deploy/README.md. test/.../TestPostgres.java uses the same image.
+    image: postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -156,7 +183,8 @@ services:
   # short-lived state and a read cache, so nothing is persisted: a restart loses pending sign-ins
   # and rate-limit counters, never accounts or sessions (those are in PostgreSQL).
   valkey:
-    image: valkey/valkey:9-alpine
+    # Pinned by tag and digest; test/.../TestRedis.java uses the same image.
+    image: valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     restart: unless-stopped
     <<: *hardening
     # Start as valkey directly: the entrypoint's switch from root (su-exec) needs capabilities

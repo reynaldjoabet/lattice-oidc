@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 
 /** A row of {@code sessions}: a login session. */
@@ -39,6 +40,24 @@ public class SessionEntity {
   @Column(name = "remember_me")
   boolean rememberMe;
 
+  /**
+   * {@code lastSeenAt} rounded down to {@link #BUCKET} steps from {@code createdAt}, like {@code
+   * date_bin} in the touch: what the cleanup finds idle sessions by (see
+   * V6__session_last_seen_bucket.sql). Never later than {@code lastSeenAt}.
+   */
+  @Column(name = "last_seen_bucket")
+  Instant lastSeenBucket;
+
+  static final Duration BUCKET = Duration.ofMinutes(15);
+
+  static Instant bucket(Instant createdAt, Instant lastSeenAt) {
+    if (!lastSeenAt.isAfter(createdAt)) {
+      return lastSeenAt;
+    }
+    long steps = Duration.between(createdAt, lastSeenAt).toNanos() / BUCKET.toNanos();
+    return createdAt.plus(BUCKET.multipliedBy(steps));
+  }
+
   /** For JPA. */
   protected SessionEntity() {}
 
@@ -59,6 +78,7 @@ public class SessionEntity {
     this.method = method;
     this.createdAt = createdAt;
     this.lastSeenAt = lastSeenAt;
+    this.lastSeenBucket = bucket(createdAt, lastSeenAt);
     this.expiresAt = expiresAt;
     this.rememberMe = rememberMe;
   }
