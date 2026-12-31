@@ -24,7 +24,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The patterns from nimbus-crypto-design.md, as runnable code: `java
- * docs/nimbus-crypto/Ports.java`.
+ * docs/examples/Ports.java`.
  */
 public final class Ports {
 

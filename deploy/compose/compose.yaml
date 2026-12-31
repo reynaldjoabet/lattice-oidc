@@ -134,6 +134,7 @@ services:
     entrypoint: ["/usr/bin/tini", "--", "bin/migrate-database"]
     command: ["-Dconfig.file=/etc/lattice/production.conf"]
     environment:
+      ALLOWED_HOST: ${LATTICE_DOMAIN:?set LATTICE_DOMAIN in .env}
       DATABASE_URL: jdbc:postgresql://postgres:5432/lattice
       DATABASE_USERNAME: lattice
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}

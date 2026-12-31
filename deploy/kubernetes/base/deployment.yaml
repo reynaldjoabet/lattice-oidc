@@ -65,8 +65,13 @@ spec:
           command: ["/usr/bin/tini", "--", "bin/migrate-database"]
           args:
             - -Dconfig.file=/etc/lattice/production.conf
-          # Least privilege: migrations only need database credentials, not signing/Authlete secrets.
+          # production.conf requires ALLOWED_HOST even when loading only the database settings.
           env:
+            - name: ALLOWED_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: lattice-env
+                  key: ALLOWED_HOST
             - name: DATABASE_URL
               valueFrom:
                 configMapKeyRef:
