@@ -39,9 +39,11 @@ public final class ObbSupport {
 
   public static Result json(int status, String interactionId, Object body) {
     Result r =
-        body == null
-            ? Results.status(status)
-            : Results.status(status, JsonHelpers.pretty(body)).as("application/json");
+        (body == null
+                ? Results.status(status)
+                : Results.status(status, JsonHelpers.pretty(body)).as("application/json"))
+            .withHeader("Cache-Control", "no-store")
+            .withHeader("Pragma", "no-cache");
     return interactionId == null ? r : r.withHeader(X_FAPI_INTERACTION_ID, interactionId);
   }
 

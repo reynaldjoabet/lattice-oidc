@@ -161,10 +161,14 @@ public class TwoStepTest {
   public void tooManyWrongCodesEndTheSignIn() {
     enrollJohn();
     Result challenge = passwordSignIn();
-    for (int attempt = 0; attempt < 5; attempt++) {
-      submitCode(challenge, Map.of("code", "000000"));
+    for (int attempt = 0; attempt < 4; attempt++) {
+      assertEquals(401, submitCode(challenge, Map.of("code", "000000")).status());
     }
     assertEquals(429, submitCode(challenge, Map.of("code", "000000")).status());
+    assertEquals(
+        "pending sign-in was immediately revoked",
+        400,
+        submitCode(challenge, Map.of("code", "000000")).status());
   }
 
   @Test

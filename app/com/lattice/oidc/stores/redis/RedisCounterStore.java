@@ -5,7 +5,9 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import redis.clients.jedis.params.ScanParams;
 import redis.clients.jedis.resps.ScanResult;
 
@@ -16,6 +18,8 @@ import redis.clients.jedis.resps.ScanResult;
  */
 @Singleton
 public final class RedisCounterStore implements CounterStore {
+
+  private static final int BATCH_SIZE = 500;
 
   private static final String INCREMENT =
       "local count = redis.call('INCR', KEYS[1]) "
@@ -59,20 +63,24 @@ public final class RedisCounterStore implements CounterStore {
   @Override
   public void resetPrefix(String prefix) {
     List<String> keys = scan(prefix);
-    if (!keys.isEmpty()) {
-      redis.client().del(keys.toArray(String[]::new));
+    for (int i = 0; i < keys.size(); i += BATCH_SIZE) {
+      List<String> chunk = keys.subList(i, Math.min(i + BATCH_SIZE, keys.size()));
+      redis.client().del(chunk.toArray(String[]::new));
     }
   }
 
   @Override
   public long countAtLeast(String prefix, long minimum) {
     List<String> keys = scan(prefix);
-    if (keys.isEmpty()) {
-      return 0;
+    long matching = 0;
+    for (int i = 0; i < keys.size(); i += BATCH_SIZE) {
+      List<String> chunk = keys.subList(i, Math.min(i + BATCH_SIZE, keys.size()));
+      matching +=
+          redis.client().mget(chunk.toArray(String[]::new)).stream()
+              .filter(value -> value != null && Long.parseLong(value) >= minimum)
+              .count();
     }
-    return redis.client().mget(keys.toArray(String[]::new)).stream()
-        .filter(value -> value != null && Long.parseLong(value) >= minimum)
-        .count();
+    return matching;
   }
 
   /** {@code text} as a literal inside a SCAN pattern: glob characters escaped. */
@@ -80,17 +88,17 @@ public final class RedisCounterStore implements CounterStore {
     return text.replaceAll("([*?\\[\\]\\\\])", "\\\\$1");
   }
 
-  /** Keys of counters starting with {@code prefix}. */
+  /** Deduplicated keys of counters starting with {@code prefix}. */
   private List<String> scan(String prefix) {
     String pattern = glob(counterKey(prefix)) + "*";
     ScanParams params = new ScanParams().match(pattern).count(1_000);
-    List<String> keys = new ArrayList<>();
+    Set<String> keys = new LinkedHashSet<>();
     String cursor = ScanParams.SCAN_POINTER_START;
     do {
       ScanResult<String> page = redis.client().scan(cursor, params);
       keys.addAll(page.getResult());
       cursor = page.getCursor();
     } while (!cursor.equals(ScanParams.SCAN_POINTER_START));
-    return keys;
+    return new ArrayList<>(keys);
   }
 }

@@ -118,8 +118,12 @@ public final class RedirectUris {
     if (path != null && DOT_DOT_SEGMENT.matcher(path).find()) {
       return Optional.of("The redirect URI must not contain \"..\" path segments.");
     }
-    if (hasResponseParameter(parsed.getRawQuery())) {
-      return Optional.of("The redirect URI must not already contain OAuth response parameters.");
+    try {
+      if (hasResponseParameter(parsed.getRawQuery())) {
+        return Optional.of("The redirect URI must not already contain OAuth response parameters.");
+      }
+    } catch (IllegalArgumentException e) {
+      return Optional.of("The redirect URI has invalid percent-encoding in its query.");
     }
     return Optional.empty();
   }

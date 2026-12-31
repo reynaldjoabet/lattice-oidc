@@ -46,7 +46,7 @@ public final class HealthController extends Controller {
   }
 
   public CompletionStage<Result> dependencies() {
-    return CompletableFuture.supplyAsync(dependencies::run, executionContext.current())
+    return CompletableFuture.supplyAsync(dependencies::runCached, executionContext.current())
         .thenApply(
             checks -> {
               boolean up =

@@ -6,6 +6,7 @@ import com.lattice.oidc.common.Responses;
 import com.lattice.oidc.models.User;
 import com.lattice.oidc.security.AuditService;
 import com.lattice.oidc.security.Interactions;
+import com.lattice.oidc.security.LdapDirectory;
 import com.lattice.oidc.security.LoginService;
 import com.lattice.oidc.security.SecondFactors;
 import com.lattice.oidc.security.SecretCipher;
@@ -93,7 +94,9 @@ public final class SecondFactorController extends BaseController {
           }
           String subject = user.get().getSubject();
           String failuresKey = "second-factor:" + subject;
-          if (counters.count(failuresKey) >= config.loginMaxFailures()) {
+          String ipKey = "second-factor-ip:" + request.remoteAddress();
+          if (counters.count(failuresKey) >= config.loginMaxFailures()
+              || counters.count(ipKey) >= config.loginMaxFailuresPerIp()) {
             interactions.take(SignInFlow.SECOND_FACTOR, id, browserId, SignInFlow.Pending.class);
             audit.record(
                 request,
@@ -115,7 +118,8 @@ public final class SecondFactorController extends BaseController {
                   ? secondFactors.useRecoveryCode(subject, recoveryCode)
                   : secondFactors.verifyCode(subject, code);
           if (!accepted) {
-            counters.increment(failuresKey, config.loginLockout());
+            long subjectFailures = counters.increment(failuresKey, config.loginLockout());
+            long ipFailures = counters.increment(ipKey, config.loginLockout());
             audit.record(
                 request,
                 AuditService.Event.SECOND_FACTOR_FAILED,
@@ -123,23 +127,37 @@ public final class SecondFactorController extends BaseController {
                 subject,
                 "factor",
                 usedRecoveryCode ? "recovery_code" : "totp");
+            if (subjectFailures >= config.loginMaxFailures()
+                || ipFailures >= config.loginMaxFailuresPerIp()) {
+              interactions.take(SignInFlow.SECOND_FACTOR, id, browserId, SignInFlow.Pending.class);
+              audit.record(
+                  request,
+                  AuditService.Event.LOGIN_LOCKED,
+                  "subject",
+                  subject,
+                  "step",
+                  "second_factor");
+              return Pages.message(
+                  request, 429, "Too many wrong codes", "Wait a while, then sign in again.");
+            }
             return Responses.of(
-                401,
-                views
-                    .html
-                    .oidc
-                    .secondFactor
-                    .render(
-                        id,
-                        secondFactors.remainingRecoveryCodes(subject) > 0,
-                        Optional.of(
-                            usedRecoveryCode
-                                ? "That recovery code isn't valid."
-                                : "That code isn't valid. Try the current one."),
-                        request)
-                    .body(),
-                Responses.HTML,
-                null);
+                    401,
+                    views
+                        .html
+                        .oidc
+                        .secondFactor
+                        .render(
+                            id,
+                            secondFactors.remainingRecoveryCodes(subject) > 0,
+                            Optional.of(
+                                usedRecoveryCode
+                                    ? "That recovery code isn't valid."
+                                    : "That code isn't valid. Try the current one."),
+                            request)
+                        .body(),
+                    Responses.HTML,
+                    null)
+                .withHeader(CACHE_CONTROL, "no-store");
           }
 
           // Single use: of two concurrent submissions, only one continues.
@@ -227,8 +245,20 @@ public final class SecondFactorController extends BaseController {
                 com.lattice.oidc.controllers.routes.SecondFactorController.setupPage(next));
           }
           String subject = state.user().getSubject();
+          String setupFailuresKey = "totp-setup:" + subject;
+          if (counters.count(setupFailuresKey) >= config.loginMaxFailures()) {
+            interactions.take(SETUP, state.sessionId(), browserId, String.class);
+            return Pages.message(
+                request, 429, "Too many wrong codes", "Wait a while, then start setup again.");
+          }
           if (!secondFactors.finishEnrollment(
               subject, secret.get(), Requests.first(form, "code"))) {
+            long failures = counters.increment(setupFailuresKey, config.loginLockout());
+            if (failures >= config.loginMaxFailures()) {
+              interactions.take(SETUP, state.sessionId(), browserId, String.class);
+              return Pages.message(
+                  request, 429, "Too many wrong codes", "Wait a while, then start setup again.");
+            }
             SecondFactors.Enrollment again = secondFactors.enrollment(state.user(), secret.get());
             return page(
                 400,
@@ -243,6 +273,7 @@ public final class SecondFactorController extends BaseController {
                         request)
                     .body());
           }
+          counters.reset(setupFailuresKey);
           interactions.take(SETUP, state.sessionId(), browserId, String.class);
           audit.record(
               request,
@@ -319,28 +350,35 @@ public final class SecondFactorController extends BaseController {
   }
 
   /**
-   * The password, or a passkey confirmation within the last few minutes for accounts without one.
+   * Confirms the user's identity before removing TOTP or rotating recovery codes: accepts either a
+   * recent passkey re-authentication (for any account) or a valid password (for local and LDAP
+   * accounts).
    */
   private boolean confirmed(Http.Request request, LoginState state) {
+    boolean reauthenticated =
+        interactions
+            .get(
+                PasskeyController.REAUTH,
+                state.sessionId(),
+                sessions.existingBrowserId(request).orElse(null),
+                Instant.class)
+            .map(at -> at.plusSeconds(PasskeyController.REAUTH_SECONDS).isAfter(Instant.now()))
+            .orElse(false);
+    if (reauthenticated) {
+      return true;
+    }
     User user = state.user();
     String password = Requests.first(Requests.form(request), "password");
-    if (user.passwordHash() != null) {
-      if (password == null || password.isEmpty()) {
-        return false;
-      }
+    if (password != null
+        && !password.isEmpty()
+        && user.loginId() != null
+        && (user.passwordHash() != null || LdapDirectory.isFederated(user))) {
       LoginService.Result check =
           login.authenticate(user.loginId(), password, request.remoteAddress());
       auditPasswordConfirmation(request, user.getSubject(), check);
       return check.outcome() == LoginService.Outcome.SUCCESS;
     }
-    return interactions
-        .get(
-            PasskeyController.REAUTH,
-            state.sessionId(),
-            sessions.existingBrowserId(request).orElse(null),
-            Instant.class)
-        .map(at -> at.plusSeconds(PasskeyController.REAUTH_SECONDS).isAfter(Instant.now()))
-        .orElse(false);
+    return false;
   }
 
   private CompletionStage<Result> signedIn(

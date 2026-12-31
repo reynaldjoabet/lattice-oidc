@@ -183,12 +183,16 @@ public final class RedisEphemeralStore implements EphemeralStore {
   @Override
   public Map<String, Long> counts() {
     Map<String, Long> counts = new TreeMap<>();
+    java.util.Set<String> seen = new java.util.HashSet<>();
     String prefix = redis.key("eph") + ":";
     ScanParams params = new ScanParams().match(RedisCounterStore.glob(prefix) + "*").count(1_000);
     String cursor = ScanParams.SCAN_POINTER_START;
     do {
       ScanResult<String> page = redis.client().scan(cursor, params);
       for (String key : page.getResult()) {
+        if (!seen.add(key)) {
+          continue; // Redis SCAN can return duplicates during rehashing.
+        }
         String rest = key.substring(prefix.length());
         // Keys are escaped, so the last ':' ends the namespace.
         int end = rest.lastIndexOf(':');

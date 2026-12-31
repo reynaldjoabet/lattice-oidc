@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import play.inject.ApplicationLifecycle;
@@ -55,7 +56,8 @@ public final class Metrics {
   private final PrometheusMeterRegistry registry =
       new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
   private final List<Runnable> refreshers = new CopyOnWriteArrayList<>();
-  private Instant refreshedAt = Instant.EPOCH;
+  private final ReentrantLock refreshLock = new ReentrantLock();
+  private volatile Instant refreshedAt = Instant.EPOCH;
 
   @Inject
   public Metrics(ApplicationLifecycle lifecycle) {
@@ -114,19 +116,28 @@ public final class Metrics {
     refreshers.add(refresher);
   }
 
-  private synchronized void refresh() {
+  private void refresh() {
     Instant now = Instant.now();
     if (now.isBefore(refreshedAt.plus(REFRESH_INTERVAL))) {
       return;
     }
-    refreshedAt = now;
-    for (Runnable refresher : refreshers) {
-      try {
-        refresher.run();
-      } catch (RuntimeException e) {
-        // A gauge keeps its last value; the scrape itself still succeeds.
-        LOG.warn("Could not refresh a metric: {}", e.getMessage());
+    refreshLock.lock();
+    try {
+      now = Instant.now();
+      if (now.isBefore(refreshedAt.plus(REFRESH_INTERVAL))) {
+        return;
       }
+      refreshedAt = now;
+      for (Runnable refresher : refreshers) {
+        try {
+          refresher.run();
+        } catch (RuntimeException e) {
+          // A gauge keeps its last value; the scrape itself still succeeds.
+          LOG.warn("Could not refresh a metric: {}", e.getMessage());
+        }
+      }
+    } finally {
+      refreshLock.unlock();
     }
   }
 

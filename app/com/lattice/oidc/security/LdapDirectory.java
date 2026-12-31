@@ -165,19 +165,30 @@ public final class LdapDirectory {
       options.setSSLSocketVerifier(new HostNameSSLSocketVerifier(true));
       LDAPConnection connection =
           new LDAPConnection(sockets, options, url.getHost(), url.getPort());
-      StartTLSPostConnectProcessor startTls = null;
-      if (startTlsEnabled) {
-        startTls = new StartTLSPostConnectProcessor(ssl.createSSLSocketFactory());
-        startTls.processPreAuthenticatedConnection(connection);
+      try {
+        StartTLSPostConnectProcessor startTls = null;
+        if (startTlsEnabled) {
+          startTls = new StartTLSPostConnectProcessor(ssl.createSSLSocketFactory());
+          startTls.processPreAuthenticatedConnection(connection);
+        }
+        String bindDn = ldap.getString("bind-dn");
+        if (!bindDn.isBlank()) {
+          connection.bind(bindDn, ldap.getString("bind-password"));
+        }
+        LDAPConnectionPool pool =
+            new LDAPConnectionPool(connection, 1, ldap.getInt("maximum-connections"), startTls);
+        // Enforce the pool cap instead of opening unbounded ad-hoc connections under bursts,
+        // and automatically replace stale connections dropped by firewalls or server restarts.
+        pool.setCreateIfNecessary(false);
+        pool.setMaxWaitTimeMillis(ldap.getDuration("response-timeout").toMillis());
+        pool.setRetryFailedOperationsDueToInvalidConnections(true);
+        pool.setMaxConnectionAgeMillis(Duration.ofMinutes(15).toMillis());
+        LOG.info("LDAP directory ready: {}", url);
+        return pool;
+      } catch (LDAPException | GeneralSecurityException | RuntimeException e) {
+        connection.close();
+        throw e;
       }
-      String bindDn = ldap.getString("bind-dn");
-      if (!bindDn.isBlank()) {
-        connection.bind(bindDn, ldap.getString("bind-password"));
-      }
-      LDAPConnectionPool pool =
-          new LDAPConnectionPool(connection, 1, ldap.getInt("maximum-connections"), startTls);
-      LOG.info("LDAP directory ready: {}", url);
-      return pool;
     } catch (LDAPException | GeneralSecurityException e) {
       // Fails the deployment: a configured directory that can't be reached is a setup error.
       throw new IllegalStateException(

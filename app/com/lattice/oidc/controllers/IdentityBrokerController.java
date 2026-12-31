@@ -218,11 +218,14 @@ public final class IdentityBrokerController extends BaseController {
                 request, browserId, ticket, interaction.get(), linked.get(), providerId, authTime);
           }
 
-          // The email belongs to an existing password account: offer to link them.
+          // Only offer linking when the upstream provider explicitly verified the email address,
+          // preventing unverified-email account enumeration or link social engineering.
           Optional<User> existing =
-              Optional.ofNullable(userInfo.getEmailAddress())
-                  .flatMap(users::byEmail)
-                  .filter(user -> user.passwordHash() != null);
+              Boolean.TRUE.equals(userInfo.getEmailVerified())
+                  ? Optional.ofNullable(userInfo.getEmailAddress())
+                      .flatMap(users::byEmail)
+                      .filter(user -> user.passwordHash() != null)
+                  : Optional.empty();
           if (existing.isPresent()) {
             String linkId = UserSessions.randomId();
             PendingLink link =

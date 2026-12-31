@@ -31,6 +31,7 @@ configMapGenerator:
     literals:
       - PUBLIC_BASE_URL=https://login.example.com
       - ALLOWED_HOST=login.example.com
+      - LOG_FORMAT=json
       - PASSKEYS_RP_ID=login.example.com
       - PASSKEYS_ORIGINS=https://login.example.com
       - AUTHLETE_BASE_URL=https://us.authlete.com

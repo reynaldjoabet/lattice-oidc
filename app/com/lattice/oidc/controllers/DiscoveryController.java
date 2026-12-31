@@ -48,29 +48,25 @@ public final class DiscoveryController extends BaseController {
   /**
    * OpenID Provider configuration endpoint.
    *
-   * <p>This implementation accepts {@code pretty} and {@code patch} as request parameters, but they
-   * are not standardized ones. They are processed to expose capabilities of Authlete's
-   * /service/configuration API. The value of {@code patch} is a JSON Patch (RFC 6902) that Authlete
-   * applies to the configuration JSON before returning it.
+   * <p>Accepts {@code pretty} to format the JSON. Arbitrary {@code patch} queries are ignored
+   * unless {@code lattice.test-endpoints.enabled} is true, so unauthenticated callers cannot alter
+   * discovery metadata or bust the Authlete response cache.
    */
   public CompletionStage<Result> configuration(Http.Request request) {
     String pretty = request.queryString("pretty").orElse(null);
-    String patch = request.queryString("patch").orElse(null);
+    String patch = config.testEndpointsEnabled() ? request.queryString("patch").orElse(null) : null;
     return async(
         () -> {
+          boolean prettyFlag = pretty == null || pretty.isEmpty() || Boolean.parseBoolean(pretty);
           String json =
-              pretty == null && patch == null
-                  ? api().getServiceConfiguration(true)
+              patch == null
+                  ? api().getServiceConfiguration(prettyFlag)
                   : api()
                       .getServiceConfiguration(
-                          new ServiceConfigurationRequest()
-                              .setPretty(
-                                  pretty == null
-                                      || pretty.isEmpty()
-                                      || Boolean.parseBoolean(pretty))
-                              .setPatch(patch));
-          // Metadata is public and cacheable (unlike protocol responses).
-          return ok(json).as(Responses.JSON).withHeader(CACHE_CONTROL, "public, max-age=300");
+                          new ServiceConfigurationRequest().setPretty(prettyFlag).setPatch(patch));
+          // Metadata is public and cacheable unless a diagnostic patch was requested.
+          String cacheControl = patch == null ? "public, max-age=300" : "no-store";
+          return ok(json).as(Responses.JSON).withHeader(CACHE_CONTROL, cacheControl);
         });
   }
 

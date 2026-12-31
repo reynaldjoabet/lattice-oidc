@@ -94,6 +94,10 @@ class AuthleteCircuitBreaker {
 
   /** Record a successful call. */
   synchronized void recordSuccess() {
+    // Ignore stale in-flight completions arriving after the breaker has already tripped open.
+    if (state == State.OPEN) {
+      return;
+    }
     // Any success (in either Closed or Half-Open) restores normal operation.
     reset();
   }
@@ -111,6 +115,11 @@ class AuthleteCircuitBreaker {
 
   /** Record a (transient) failure. */
   synchronized void recordFailure() {
+    // Ignore stale in-flight failures arriving after the breaker is already open so they don't
+    // extend openedAt or corrupt failure counts.
+    if (state == State.OPEN) {
+      return;
+    }
     long now = clock.getAsLong();
 
     if (state == State.HALF_OPEN) {

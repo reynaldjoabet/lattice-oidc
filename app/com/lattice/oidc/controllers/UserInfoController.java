@@ -61,16 +61,24 @@ public final class UserInfoController extends BaseController {
   @BodyParser.Of(BodyParser.TolerantText.class)
   public CompletionStage<Result> post(Http.Request request) {
     String body = request.body().asText();
-    String formToken =
-        request.contentType().orElse("").equalsIgnoreCase("application/x-www-form-urlencoded")
-            ? Requests.first(Requests.decode(body), "access_token")
-            : null;
+    boolean formEncoded =
+        request.contentType().orElse("").equalsIgnoreCase("application/x-www-form-urlencoded");
     return async(
-        () ->
-            process(
-                request,
-                Requests.accessToken(request, formToken),
-                body != null && !body.isEmpty()));
+        () -> {
+          String formToken = null;
+          if (formEncoded) {
+            try {
+              formToken = Requests.first(Requests.decode(body), "access_token");
+            } catch (IllegalArgumentException e) {
+              return Responses.bearerError(
+                  400,
+                  "Bearer error=\"invalid_request\",error_description=\"Malformed form encoding.\"",
+                  null);
+            }
+          }
+          return process(
+              request, Requests.accessToken(request, formToken), body != null && !body.isEmpty());
+        });
   }
 
   /** Handle the userinfo request. */

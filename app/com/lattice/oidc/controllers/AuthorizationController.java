@@ -527,32 +527,39 @@ public final class AuthorizationController extends BaseController {
 
   /**
    * Shows the current step of a pending authorization request again: used after a passkey sign-in
-   * or "Not now" on the passkey offer. Only renders; it never issues.
+   * or "Not now" on the passkey offer. When the user already approved this app earlier, issues the
+   * authorization response directly.
    */
-  public Result continueAuthorization(Http.Request request, String ticket) {
-    String browserId = sessions.existingBrowserId(request).orElse(null);
-    Optional<AuthorizationInteraction> found =
-        interactions.get(KIND, ticket, browserId, AuthorizationInteraction.class);
-    if (found.isEmpty()) {
-      return Pages.message(
-          request,
-          400,
-          "Request expired",
-          "This authorization request is no longer valid. Please start again from the"
-              + " application.");
-    }
-    AuthorizationInteraction interaction = found.get();
-    Optional<LoginState> current = sessions.current(request);
-    boolean signedInAsShown =
-        current.isPresent()
-            && interaction.shownSubject() != null
-            && interaction.shownSubject().equals(current.get().user().getSubject());
-    if (signedInAsShown
-        && alreadyApproved(interaction, current.get().user(), current.get().acr())) {
-      return issueApproved(request, interaction, browserId, grant(current.get()), Map.of());
-    }
-    return rerender(
-        request, signedInAsShown ? interaction : interaction.withShownSubject(null), null, 200);
+  public CompletionStage<Result> continueAuthorization(Http.Request request, String ticket) {
+    return async(
+        () -> {
+          String browserId = sessions.existingBrowserId(request).orElse(null);
+          Optional<AuthorizationInteraction> found =
+              interactions.get(KIND, ticket, browserId, AuthorizationInteraction.class);
+          if (found.isEmpty()) {
+            return Pages.message(
+                request,
+                400,
+                "Request expired",
+                "This authorization request is no longer valid. Please start again from the"
+                    + " application.");
+          }
+          AuthorizationInteraction interaction = found.get();
+          Optional<LoginState> current = sessions.current(request);
+          boolean signedInAsShown =
+              current.isPresent()
+                  && interaction.shownSubject() != null
+                  && interaction.shownSubject().equals(current.get().user().getSubject());
+          if (signedInAsShown
+              && alreadyApproved(interaction, current.get().user(), current.get().acr())) {
+            return issueApproved(request, interaction, browserId, grant(current.get()), Map.of());
+          }
+          return rerender(
+              request,
+              signedInAsShown ? interaction : interaction.withShownSubject(null),
+              null,
+              200);
+        });
   }
 
   /**

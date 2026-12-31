@@ -6,6 +6,7 @@ import com.lattice.oidc.models.Passkey;
 import com.lattice.oidc.models.UiSettings;
 import com.lattice.oidc.models.User;
 import com.lattice.oidc.stores.PasskeyStore;
+import com.typesafe.config.Config;
 import com.yubico.webauthn.AssertionRequest;
 import com.yubico.webauthn.AssertionResult;
 import com.yubico.webauthn.CredentialRepository;
@@ -77,16 +78,14 @@ public final class Passkeys {
   private final RelyingParty relyingParty;
 
   @Inject
-  public Passkeys(PasskeyStore store, LatticeConfig config) {
+  public Passkeys(PasskeyStore store, LatticeConfig config, Config rawConfig) {
     this.store = store;
     this.config = config;
+    String brandName = UiSettings.from(rawConfig).brandName();
     this.relyingParty =
         RelyingParty.builder()
             .identity(
-                RelyingPartyIdentity.builder()
-                    .id(config.passkeys().rpId())
-                    .name(UiSettings.DEFAULT.brandName())
-                    .build())
+                RelyingPartyIdentity.builder().id(config.passkeys().rpId()).name(brandName).build())
             .credentialRepository(new Repository(store))
             .origins(new HashSet<>(config.passkeys().origins()))
             .build();

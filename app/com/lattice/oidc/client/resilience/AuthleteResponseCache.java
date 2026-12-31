@@ -100,14 +100,23 @@ class AuthleteResponseCache {
   }
 
   /**
-   * Store a value under the key with the given TTL (milliseconds). The stale window is added on top
-   * of the TTL.
+   * Store a value under the key with the given TTL (milliseconds). The configured stale window is
+   * added on top of the TTL.
    */
   void put(String key, Object value, long ttlMillis) {
+    put(key, value, ttlMillis, staleMillis);
+  }
+
+  /**
+   * Store a value under the key with explicit fresh TTL and stale fallback duration (milliseconds).
+   * Used when an entry must never be served past a hard deadline such as a token's expiry.
+   */
+  void put(String key, Object value, long ttlMillis, long entryStaleMillis) {
     if (value == null || ttlMillis <= 0) {
       return;
     }
 
+    long effectiveStale = Math.max(0L, Math.min(staleMillis, entryStaleMillis));
     long now = clock.getAsLong();
 
     // Bound memory: evict expired entries first, then refuse new keys if
@@ -120,7 +129,7 @@ class AuthleteResponseCache {
       }
     }
 
-    map.put(key, new Entry(value, now + ttlMillis, now + ttlMillis + staleMillis));
+    map.put(key, new Entry(value, now + ttlMillis, now + ttlMillis + effectiveStale));
   }
 
   private void purgeExpired(long now) {

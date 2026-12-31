@@ -82,7 +82,8 @@ public final class JpaPasskeyStore implements PasskeyStore {
                                           last_used_at, backed_up, transports)
                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CAST(?8 AS timestamptz), ?9, CAST(?10 AS jsonb))
                     ON CONFLICT (id) DO UPDATE SET
-                      signature_count = EXCLUDED.signature_count, name = EXCLUDED.name,
+                      signature_count = GREATEST(passkeys.signature_count, EXCLUDED.signature_count),
+                      name = EXCLUDED.name,
                       last_used_at = EXCLUDED.last_used_at, backed_up = EXCLUDED.backed_up
                     """)
                 .setParameter(1, passkey.id())

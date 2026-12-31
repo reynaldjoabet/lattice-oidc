@@ -161,24 +161,28 @@ public final class PasskeyController extends BaseController {
   // ---------------------------------------------------------------- registration
 
   @BodyParser.Of(BodyParser.Json.class)
-  public Result registrationOptions(Http.Request request) {
-    Optional<LoginState> current = sessions.current(request);
-    if (current.isEmpty()) {
-      return error(401, "Sign in first.", "account");
-    }
+  public CompletionStage<Result> registrationOptions(Http.Request request) {
     String next = safeNext(text(request, "next"));
-    PublicKeyCredentialCreationOptions options = passkeys.startRegistration(current.get().user());
-    String id = UserSessions.randomId();
-    String browserId = sessions.browserId(request);
-    interactions.put(
-        KIND,
-        id,
-        browserId,
-        Ceremony.registration(next, current.get().user().getSubject(), options));
-    return sessions.withBrowserId(
-        json(Map.of("ceremony", id, "options", JsonHelpers.readMap(toJson(options)))),
-        request,
-        browserId);
+    return async(
+        () -> {
+          Optional<LoginState> current = sessions.current(request);
+          if (current.isEmpty()) {
+            return error(401, "Sign in first.", "account");
+          }
+          PublicKeyCredentialCreationOptions options =
+              passkeys.startRegistration(current.get().user());
+          String id = UserSessions.randomId();
+          String browserId = sessions.browserId(request);
+          interactions.put(
+              KIND,
+              id,
+              browserId,
+              Ceremony.registration(next, current.get().user().getSubject(), options));
+          return sessions.withBrowserId(
+              json(Map.of("ceremony", id, "options", JsonHelpers.readMap(toJson(options)))),
+              request,
+              browserId);
+        });
   }
 
   @BodyParser.Of(BodyParser.Json.class)
@@ -215,89 +219,111 @@ public final class PasskeyController extends BaseController {
   }
 
   /** "Passkey created": name it, then continue. */
-  public Result created(Http.Request request, String id, String next) {
-    Optional<LoginState> current = sessions.current(request);
-    Optional<Passkey> passkey =
-        store
-            .byId(id)
-            .filter(
-                found ->
-                    current.isPresent()
-                        && found.subject().equals(current.get().user().getSubject()));
-    if (passkey.isEmpty()) {
-      return Results.seeOther(url(next));
-    }
-    return Responses.of(
-        200,
-        views.html.oidc.passkeyCreated.render(passkey.get(), safeNext(next), request).body(),
-        Responses.HTML,
-        null);
+  public CompletionStage<Result> created(Http.Request request, String id, String next) {
+    return async(
+        () -> {
+          Optional<LoginState> current = sessions.current(request);
+          Optional<Passkey> passkey =
+              store
+                  .byId(id)
+                  .filter(
+                      found ->
+                          current.isPresent()
+                              && found.subject().equals(current.get().user().getSubject()));
+          if (passkey.isEmpty()) {
+            return Results.seeOther(url(next));
+          }
+          return Responses.of(
+                  200,
+                  views
+                      .html
+                      .oidc
+                      .passkeyCreated
+                      .render(passkey.get(), safeNext(next), request)
+                      .body(),
+                  Responses.HTML,
+                  null)
+              .withHeader(CACHE_CONTROL, "no-store");
+        });
   }
 
-  public Result name(Http.Request request) {
-    Map<String, String[]> form = Requests.form(request);
-    String next = safeNext(Requests.first(form, "next"));
-    Optional<LoginState> current = sessions.current(request);
-    String name = Optional.ofNullable(Requests.first(form, "name")).map(String::trim).orElse("");
-    current
-        .flatMap(
-            state ->
-                store
-                    .byId(Requests.first(form, "id"))
-                    .filter(found -> found.subject().equals(state.user().getSubject())))
-        .filter(found -> !name.isEmpty())
-        .ifPresent(
-            found -> store.save(found.withName(name.length() > 60 ? name.substring(0, 60) : name)));
-    return Results.seeOther(url(next));
+  public CompletionStage<Result> name(Http.Request request) {
+    return async(
+        () -> {
+          Map<String, String[]> form = Requests.form(request);
+          String next = safeNext(Requests.first(form, "next"));
+          Optional<LoginState> current = sessions.current(request);
+          String name =
+              Optional.ofNullable(Requests.first(form, "name")).map(String::trim).orElse("");
+          current
+              .flatMap(
+                  state ->
+                      store
+                          .byId(Requests.first(form, "id"))
+                          .filter(found -> found.subject().equals(state.user().getSubject())))
+              .filter(found -> !name.isEmpty())
+              .ifPresent(
+                  found ->
+                      store.save(
+                          found.withName(name.length() > 60 ? name.substring(0, 60) : name)));
+          return Results.seeOther(url(next));
+        });
   }
 
   // ---------------------------------------------------------------- sign-in, step-up,
   // re-authentication, approval
 
   @BodyParser.Of(BodyParser.Json.class)
-  public Result assertionOptions(Http.Request request) {
+  public CompletionStage<Result> assertionOptions(Http.Request request) {
     String purpose = Optional.ofNullable(text(request, "purpose")).orElse("signin");
     String next = safeNext(text(request, "next"));
-    Optional<LoginState> current = sessions.current(request);
-    AssertionRequest assertion;
-    String subject = null;
-    String approvalId = null;
-    switch (purpose) {
-      case "signin" -> assertion = passkeys.startSignIn();
-      case "stepup", "reauth" -> {
-        if (current.isEmpty()) {
-          return error(401, "Sign in first.", next);
-        }
-        subject = current.get().user().getSubject();
-        assertion = passkeys.startVerification(subject);
-      }
-      case "approval" -> {
-        if (current.isEmpty()) {
-          return error(401, "Sign in first.", "ciba");
-        }
-        subject = current.get().user().getSubject();
-        approvalId = text(request, "approval");
-        Optional<CibaApproval> approval =
-            ciba.pendingFor(subject).stream()
-                .filter(found -> found.id().equals(text(request, "approval")))
-                .findFirst();
-        if (approval.isEmpty()) {
-          return error(400, "This request is no longer waiting.", "ciba");
-        }
-        assertion = passkeys.startApproval(subject, approval.get().signedContent());
-      }
-      default -> {
-        return error(400, "Unknown purpose.", next);
-      }
-    }
-    String id = UserSessions.randomId();
-    String browserId = sessions.browserId(request);
-    interactions.put(
-        KIND, id, browserId, Ceremony.assertion(purpose, next, subject, approvalId, assertion));
-    return sessions.withBrowserId(
-        json(Map.of("ceremony", id, "options", JsonHelpers.readMap(toJson(assertion)))),
-        request,
-        browserId);
+    String requestedApproval = text(request, "approval");
+    return async(
+        () -> {
+          Optional<LoginState> current = sessions.current(request);
+          AssertionRequest assertion;
+          String subject = null;
+          String approvalId = null;
+          switch (purpose) {
+            case "signin" -> assertion = passkeys.startSignIn();
+            case "stepup", "reauth" -> {
+              if (current.isEmpty()) {
+                return error(401, "Sign in first.", next);
+              }
+              subject = current.get().user().getSubject();
+              assertion = passkeys.startVerification(subject);
+            }
+            case "approval" -> {
+              if (current.isEmpty()) {
+                return error(401, "Sign in first.", "ciba");
+              }
+              subject = current.get().user().getSubject();
+              approvalId = requestedApproval;
+              Optional<CibaApproval> approval =
+                  ciba.pendingFor(subject).stream()
+                      .filter(found -> found.id().equals(requestedApproval))
+                      .findFirst();
+              if (approval.isEmpty()) {
+                return error(400, "This request is no longer waiting.", "ciba");
+              }
+              assertion = passkeys.startApproval(subject, approval.get().signedContent());
+            }
+            default -> {
+              return error(400, "Unknown purpose.", next);
+            }
+          }
+          String id = UserSessions.randomId();
+          String browserId = sessions.browserId(request);
+          interactions.put(
+              KIND,
+              id,
+              browserId,
+              Ceremony.assertion(purpose, next, subject, approvalId, assertion));
+          return sessions.withBrowserId(
+              json(Map.of("ceremony", id, "options", JsonHelpers.readMap(toJson(assertion)))),
+              request,
+              browserId);
+        });
   }
 
   @BodyParser.Of(BodyParser.Json.class)
@@ -326,15 +352,22 @@ public final class PasskeyController extends BaseController {
           return switch (started.purpose()) {
             case "signin" -> signIn(request, user.get(), started.next());
             case "stepup" -> {
+              Optional<LoginState> current = sessions.current(request);
+              if (current.isEmpty()
+                  || !current.get().user().getSubject().equals(verified.subject())) {
+                yield error(401, "This passkey belongs to another account.", started.next());
+              }
               audit.record(request, AuditService.Event.STEP_UP, "subject", verified.subject());
               yield sessions.stepUp(json(Map.of("ok", true)), request, passkeys.acr());
             }
             case "reauth" -> {
               Optional<LoginState> current = sessions.current(request);
-              current.ifPresent(
-                  state ->
-                      interactions.put(
-                          REAUTH, state.sessionId(), sessions.browserId(request), Instant.now()));
+              if (current.isEmpty()
+                  || !current.get().user().getSubject().equals(verified.subject())) {
+                yield error(401, "This passkey belongs to another account.", started.next());
+              }
+              interactions.put(
+                  REAUTH, current.get().sessionId(), sessions.browserId(request), Instant.now());
               yield json(Map.of("ok", true));
             }
             case "approval" -> {
@@ -391,16 +424,19 @@ public final class PasskeyController extends BaseController {
 
   // ---------------------------------------------------------------- removal
 
-  public Result removePage(Http.Request request, String id) {
-    Optional<LoginState> current = sessions.current(request);
-    if (current.isEmpty()) {
-      return AccountController.loginPage(request, "account", Optional.empty(), 200);
-    }
-    Optional<Passkey> passkey = owned(current.get(), id);
-    if (passkey.isEmpty()) {
-      return Results.seeOther(url("account"));
-    }
-    return removeView(request, current.get(), passkey.get(), Optional.empty(), 200);
+  public CompletionStage<Result> removePage(Http.Request request, String id) {
+    return async(
+        () -> {
+          Optional<LoginState> current = sessions.current(request);
+          if (current.isEmpty()) {
+            return AccountController.loginPage(request, "account", Optional.empty(), 200);
+          }
+          Optional<Passkey> passkey = owned(current.get(), id);
+          if (passkey.isEmpty()) {
+            return Results.seeOther(url("account"));
+          }
+          return removeView(request, current.get(), passkey.get(), Optional.empty(), 200);
+        });
   }
 
   public CompletionStage<Result> remove(Http.Request request, String id) {

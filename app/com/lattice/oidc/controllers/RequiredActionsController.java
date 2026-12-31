@@ -140,17 +140,26 @@ public final class RequiredActionsController extends BaseController {
     return async(
         () -> {
           Optional<User> verified = emails.verify(token);
+          Result result;
           if (verified.isEmpty()) {
-            return Pages.message(
-                request,
-                400,
-                "Link expired",
-                "This link has expired or was already used. Sign in to get a new one.");
+            result =
+                Pages.message(
+                    request,
+                    400,
+                    "Link expired",
+                    "This link has expired or was already used. Sign in to get a new one.");
+          } else {
+            audit.record(
+                request, AuditService.Event.EMAIL_VERIFIED, "subject", verified.get().getSubject());
+            result =
+                Pages.success(
+                    request,
+                    "Email verified",
+                    "Thanks. You can go back to where you were signing in.");
           }
-          audit.record(
-              request, AuditService.Event.EMAIL_VERIFIED, "subject", verified.get().getSubject());
-          return Pages.success(
-              request, "Email verified", "Thanks. You can go back to where you were signing in.");
+          return result
+              .withHeader(CACHE_CONTROL, "no-store")
+              .withHeader("Referrer-Policy", "no-referrer");
         });
   }
 
@@ -195,6 +204,13 @@ public final class RequiredActionsController extends BaseController {
           Map<String, String[]> form = Requests.form(request);
           String next = PasskeyController.safeNext(Requests.first(form, "next"));
           User user = state.user();
+          if (!actions.pending(user).contains(Action.UPDATE_PASSWORD)) {
+            return Pages.message(
+                request,
+                403,
+                "Action not required",
+                "Change your password from your account settings.");
+          }
           String password = Optional.ofNullable(Requests.first(form, "password")).orElse("");
           List<String> problems = new ArrayList<>(PasswordPolicy.problems(password, user));
           if (!password.equals(Requests.first(form, "confirmation"))) {

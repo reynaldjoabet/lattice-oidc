@@ -8,7 +8,9 @@ import com.authlete.common.types.GrantType;
 import com.authlete.common.types.TokenType;
 import com.lattice.oidc.client.ServerMetadata;
 import com.lattice.oidc.security.JwtVerifier;
+import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import com.typesafe.config.Config;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -83,8 +85,9 @@ public final class TokenGrantHandler {
           case ACCESS_TOKEN, REFRESH_TOKEN ->
               token.getSubjectTokenInfo() == null ? null : token.getSubjectTokenInfo().getSubject();
           // The subject is the "sub" claim of the JWT, which must be signed (not encrypted) by a
-          // trusted issuer.
-          case JWT -> verifiedSubject(token.getSubjectToken(), null, headers, "invalid_request");
+          // trusted issuer and addressed to this server or the exchanging client (never a logout
+          // token or another client's ID token).
+          case JWT -> jwtSubject(token, clientId, headers);
           // An ID token also has to have been issued to the client exchanging it.
           case ID_TOKEN -> idTokenSubject(token, clientId, headers);
           // SAML 1.1 / SAML 2.0 assertions and other token types are not supported.
@@ -152,6 +155,45 @@ public final class TokenGrantHandler {
   }
 
   /**
+   * The subject of a JWT presented as {@code subject_token_type=jwt}. Rejects logout tokens and
+   * requires an audience addressing either this server (issuer or token endpoint) or the exchanging
+   * client (and matching {@code azp}, if present), preventing another client's ID token or a
+   * cross-audience JWT from bypassing {@code idTokenSubject}.
+   */
+  private String jwtSubject(TokenResponse token, long clientId, Map<String, String> headers) {
+    rejectLogoutToken(token.getSubjectToken(), headers);
+    JWTClaimsSet claims = verified(token.getSubjectToken(), null, headers, "invalid_request");
+    if (claims.getClaim("events") != null) {
+      throw TokenResponses.error(
+          400, "invalid_request", "Logout tokens cannot be exchanged.", headers);
+    }
+    Set<String> client = clientIdentifiers(token, clientId);
+    Set<String> allowed = new HashSet<>(client);
+    allowed.add(server.issuer());
+    Object tokenEndpoint = server.get("token_endpoint");
+    if (tokenEndpoint != null) {
+      allowed.add(tokenEndpoint.toString());
+    }
+    Optional<String> problem = jwtAudienceProblem(claims, allowed, client);
+    if (problem.isPresent()) {
+      if (strictIdTokenAudience) {
+        LOG.info("Refused a JWT subject token exchanged by client {}: {}", clientId, problem.get());
+        throw TokenResponses.error(
+            400,
+            "invalid_request",
+            "The JWT subject token was not issued to this server or client.",
+            headers);
+      }
+      LOG.warn(
+          "Exchanged a JWT subject token for client {} although {} (strict-id-token-audience is"
+              + " off)",
+          clientId,
+          problem.get());
+    }
+    return claims.getSubject();
+  }
+
+  /**
    * The subject of an ID token presented as {@code subject_token}. Besides the signature, issuer
    * and expiry checks, the ID token must have been issued to the client exchanging it: its {@code
    * aud} includes the client's ID or alias here, and its {@code azp}, if any, names that client. An
@@ -160,12 +202,13 @@ public final class TokenGrantHandler {
    * signed in to) could turn it into a token for that user.
    */
   private String idTokenSubject(TokenResponse token, long clientId, Map<String, String> headers) {
+    rejectLogoutToken(token.getSubjectToken(), headers);
     JWTClaimsSet claims = verified(token.getSubjectToken(), null, headers, "invalid_request");
-    Set<String> client = new HashSet<>();
-    client.add(Long.toString(clientId));
-    if (token.getClientIdAlias() != null) {
-      client.add(token.getClientIdAlias());
+    if (claims.getClaim("events") != null) {
+      throw TokenResponses.error(
+          400, "invalid_request", "Logout tokens cannot be exchanged.", headers);
     }
+    Set<String> client = clientIdentifiers(token, clientId);
     Optional<String> problem = idTokenAudienceProblem(claims, client);
     if (problem.isPresent()) {
       if (strictIdTokenAudience) {
@@ -179,6 +222,43 @@ public final class TokenGrantHandler {
           problem.get());
     }
     return claims.getSubject();
+  }
+
+  private static void rejectLogoutToken(String jwt, Map<String, String> headers) {
+    try {
+      JOSEObjectType typ = SignedJWT.parse(jwt).getHeader().getType();
+      if (typ != null && "logout+jwt".equalsIgnoreCase(typ.getType())) {
+        throw TokenResponses.error(
+            400, "invalid_request", "Logout tokens cannot be exchanged.", headers);
+      }
+    } catch (java.text.ParseException e) {
+      // Handled by verified().
+    }
+  }
+
+  private static Set<String> clientIdentifiers(TokenResponse token, long clientId) {
+    Set<String> client = new HashSet<>();
+    client.add(Long.toString(clientId));
+    if (token.getClientIdAlias() != null) {
+      client.add(token.getClientIdAlias());
+    }
+    return client;
+  }
+
+  static Optional<String> jwtAudienceProblem(
+      JWTClaimsSet claims, Set<String> allowedAudiences, Set<String> client) {
+    List<String> audience = claims.getAudience();
+    if (audience == null || audience.isEmpty()) {
+      return Optional.of("it has no audience");
+    }
+    if (audience.stream().noneMatch(allowedAudiences::contains)) {
+      return Optional.of("it was issued to " + audience);
+    }
+    Object azp = claims.getClaim("azp");
+    if (azp != null && !client.contains(azp.toString())) {
+      return Optional.of("its authorized party is " + azp);
+    }
+    return Optional.empty();
   }
 
   /** Why the ID token wasn't issued to one of {@code client}'s identifiers, or empty if it was. */

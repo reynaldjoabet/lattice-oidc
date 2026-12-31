@@ -162,9 +162,12 @@ public final class SecondFactors {
   public int reencryptAll() {
     int reencrypted = 0;
     String after = null;
-    while (true) {
+    while (!Thread.currentThread().isInterrupted()) {
       List<SecondFactorStore.Totp> page = store.totps(after, 500);
       for (SecondFactorStore.Totp totp : page) {
+        if (Thread.currentThread().isInterrupted()) {
+          return reencrypted;
+        }
         if (cipher.isCurrent(totp.encryptedSecret())) {
           continue;
         }
@@ -182,6 +185,7 @@ public final class SecondFactors {
       }
       after = page.get(page.size() - 1).subject();
     }
+    return reencrypted;
   }
 
   /** Stores {@code secret} under the current key, if {@code totp} is under an older one. */

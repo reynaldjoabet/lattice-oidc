@@ -67,11 +67,18 @@ public final class PostgresDatabase {
     hikari.setUsername(postgres.getString("username"));
     hikari.setPassword(postgres.getString("password"));
     hikari.setMaximumPoolSize(postgres.getInt("maximum-pool-size"));
+    int statementTimeoutMs = millis(postgres, "statement-timeout");
+    // Client-side socket timeout (seconds) slightly above server-side statement_timeout, plus TCP
+    // keepalive, so a silent network partition or failover cannot hang a pooled connection forever.
+    int socketTimeoutSeconds = Math.max(5, (statementTimeoutMs + 999) / 1000 + 5);
+    hikari.addDataSourceProperty("connectTimeout", "5");
+    hikari.addDataSourceProperty("socketTimeout", Integer.toString(socketTimeoutSeconds));
+    hikari.addDataSourceProperty("tcpKeepAlive", "true");
     hikari.addDataSourceProperty(
         "options",
         "-c statement_timeout=%d -c lock_timeout=%d -c idle_in_transaction_session_timeout=%d"
             .formatted(
-                millis(postgres, "statement-timeout"),
+                statementTimeoutMs,
                 millis(postgres, "lock-timeout"),
                 millis(postgres, "idle-in-transaction-timeout")));
     hikari.setMetricRegistry(metrics.registry());

@@ -20,6 +20,7 @@ import com.lattice.oidc.common.WebException;
 import com.lattice.oidc.models.CibaApproval;
 import com.lattice.oidc.models.ConsentLabels;
 import com.lattice.oidc.models.User;
+import com.lattice.oidc.stores.CounterStore;
 import com.lattice.oidc.stores.EphemeralStore;
 import com.lattice.oidc.stores.UserStore;
 import jakarta.inject.Inject;
@@ -74,6 +75,7 @@ public final class CibaHandler {
   private final AuthenticationDevice device;
   private final UserStore users;
   private final EphemeralStore store;
+  private final CounterStore counters;
   private final ActorSystem actorSystem;
   private final WSClient ws;
   private final AuthleteExecutionContext executionContext;
@@ -85,6 +87,7 @@ public final class CibaHandler {
       AuthenticationDevice device,
       UserStore users,
       EphemeralStore store,
+      CounterStore counters,
       ActorSystem actorSystem,
       WSClient ws,
       AuthleteExecutionContext executionContext,
@@ -93,6 +96,7 @@ public final class CibaHandler {
     this.device = device;
     this.users = users;
     this.store = store;
+    this.counters = counters;
     this.actorSystem = actorSystem;
     this.ws = ws;
     this.executionContext = executionContext;
@@ -152,11 +156,9 @@ public final class CibaHandler {
    * sign-in lockouts). The comparison takes the same time wherever the codes differ.
    */
   private boolean userCodeMatches(User user, String given) {
-    String key = user.getSubject();
-    int failures =
-        store.get(USER_CODE_FAILURES, key).map(entry -> Integer.parseInt(entry.json())).orElse(0);
-    if (failures >= USER_CODE_MAX_FAILURES) {
-      LOG.warn("CIBA user code refused for {}: too many wrong codes", key);
+    String key = USER_CODE_FAILURES + ":" + user.getSubject();
+    if (counters.count(key) >= USER_CODE_MAX_FAILURES) {
+      LOG.warn("CIBA user code refused for {}: too many wrong codes", user.getSubject());
       return false;
     }
     Object code = user.getAttribute("code");
@@ -166,15 +168,9 @@ public final class CibaHandler {
             && MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8), given.getBytes(StandardCharsets.UTF_8));
     if (matches) {
-      store.delete(USER_CODE_FAILURES, key);
+      counters.reset(key);
     } else {
-      store.put(
-          USER_CODE_FAILURES,
-          key,
-          null,
-          key,
-          Integer.toString(failures + 1),
-          USER_CODE_FAILURE_WINDOW);
+      counters.increment(key, USER_CODE_FAILURE_WINDOW);
     }
     return matches;
   }
@@ -500,6 +496,13 @@ public final class CibaHandler {
   }
 
   private void deliver(String endpoint, String notificationToken, String body, int attempt) {
+    // Re-check before every attempt (including retries) against private/loopback DNS rebinding.
+    Optional<String> problem =
+        OutboundUrls.problem(endpoint, config.outboundAllowPrivateAddresses());
+    if (problem.isPresent()) {
+      LOG.warn("CIBA client notification not sent to {}: {}", endpoint, problem.get());
+      return;
+    }
     List<Duration> delays = config.ciba().notificationRetryDelays();
     ws.url(endpoint)
         .setFollowRedirects(false)

@@ -10,7 +10,9 @@ import com.lattice.oidc.common.LatticeConfig;
 import com.lattice.oidc.common.LatticeConfig.ResourceServer;
 import com.lattice.oidc.common.Requests;
 import com.lattice.oidc.common.Responses;
+import com.lattice.oidc.security.AuditService;
 import com.lattice.oidc.security.JoseAlgorithms;
+import com.lattice.oidc.stores.CounterStore;
 import jakarta.inject.Inject;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -45,10 +47,12 @@ public final class IntrospectionController extends BaseController {
   static final int RECOMMENDED_SECRET_LENGTH = 43;
 
   private final LatticeConfig config;
+  private final CounterStore counters;
 
   @Inject
-  public IntrospectionController(LatticeConfig config) {
+  public IntrospectionController(LatticeConfig config, CounterStore counters) {
     this.config = config;
+    this.counters = counters;
     config.resourceServers().forEach(IntrospectionController::check);
   }
 
@@ -102,9 +106,28 @@ public final class IntrospectionController extends BaseController {
   public CompletionStage<Result> introspect(Http.Request request) {
     return async(
         () -> {
-          Optional<ResourceServer> resourceServer =
-              authenticate(Requests.basicCredentials(request));
+          String ipKey = "introspection-auth:" + request.remoteAddress();
+          if (counters.count(ipKey) >= config.loginMaxFailuresPerIp()) {
+            return Responses.of(
+                    429,
+                    Responses.error(
+                        "invalid_client",
+                        "Too many failed authentication attempts. Try again later."),
+                    Responses.JSON,
+                    null)
+                .withHeader("Retry-After", Long.toString(config.loginLockout().toSeconds()));
+          }
+          BasicCredentials credentials = Requests.basicCredentials(request);
+          Optional<ResourceServer> resourceServer = authenticate(credentials);
           if (resourceServer.isEmpty()) {
+            counters.increment(ipKey, config.loginLockout());
+            audit.record(
+                request,
+                AuditService.Event.LOGIN_FAILED,
+                "endpoint",
+                "introspection",
+                "resource_server",
+                credentials == null ? null : credentials.getUserId());
             return Responses.unauthorized(
                 Responses.error("invalid_client", "Resource server authentication failed."),
                 CHALLENGE,

@@ -9,9 +9,10 @@ import java.util.regex.Pattern;
 public final class Redaction {
 
   private static final String NAMES =
-      "password|client_secret|code|access_token|refresh_token|id_token|id_token_hint|"
-          + "assertion|client_assertion|subject_token|actor_token|device_secret|logout_token|"
-          + "dpop|token|ticket|request|login_hint_token|tx_code|pre-authorized_code";
+      "password|secret|client_secret|code|code_verifier|access_token|refresh_token|id_token|"
+          + "id_token_hint|registration_access_token|assertion|client_assertion|subject_token|"
+          + "actor_token|device_secret|logout_token|dpop|token|ticket|request|login_hint_token|"
+          + "tx_code|pre-authorized_code|recovery_code|private_key|authorization|cookie";
 
   private static final Pattern JSON =
       Pattern.compile("(\"(?:" + NAMES + ")\"\\s*:\\s*)\"[^\"]*\"", Pattern.CASE_INSENSITIVE);

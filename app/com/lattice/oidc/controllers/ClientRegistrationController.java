@@ -13,8 +13,10 @@ import com.lattice.oidc.handlers.ObbDcrHandler;
 import com.lattice.oidc.security.AuditService;
 import com.lattice.oidc.security.JoseAlgorithms;
 import com.lattice.oidc.security.ObbCertValidator;
+import com.lattice.oidc.security.RedirectUris;
 import jakarta.inject.Inject;
 import java.security.GeneralSecurityException;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import play.mvc.BodyParser;
@@ -58,7 +60,7 @@ public final class ClientRegistrationController extends BaseController {
     String body = request.body().asText();
     return async(
         () -> {
-          String json = preprocess(request, body);
+          String json = preprocess(request, body, false);
           return respond(
               request,
               null,
@@ -90,7 +92,8 @@ public final class ClientRegistrationController extends BaseController {
     String body = request.body().asText();
     return async(
         () -> {
-          String json = preprocess(request, body);
+          boolean existingObb = requireObbCertIfObbClient(request, clientId);
+          String json = preprocess(request, body, existingObb);
           return respond(
               request,
               clientId,
@@ -123,14 +126,14 @@ public final class ClientRegistrationController extends BaseController {
     return BearerToken.parse(Requests.authorization(request));
   }
 
-  private String preprocess(Http.Request request, String body) {
-    rejectUnsafeAlgorithms(body);
+  private String preprocess(Http.Request request, String body, boolean existingObb) {
+    rejectUnsafeMetadata(body);
     if (!config.obbEnabled()) {
       return body;
     }
     String[] chain = requests.clientCertificateChain(request);
     boolean obbCert = obbCerts.configured() && obbCerts.isValid(chain);
-    if (!ObbDcrHandler.isObbRequest(body) && !obbCert) {
+    if (!existingObb && !ObbDcrHandler.isObbRequest(body) && !obbCert) {
       return body;
     }
     validateCertificate(chain);
@@ -139,9 +142,9 @@ public final class ClientRegistrationController extends BaseController {
 
   /**
    * Refuses metadata asking for {@code none}, {@code RSA1_5} or {@code PBES2-*} (see {@link
-   * JoseAlgorithms}).
+   * JoseAlgorithms}) or unsafe redirect URIs (see {@link RedirectUris}).
    */
-  private static void rejectUnsafeAlgorithms(String body) {
+  private static void rejectUnsafeMetadata(String body) {
     Map<String, Object> metadata;
     try {
       metadata = JsonHelpers.readMap(body);
@@ -157,23 +160,42 @@ public final class ClientRegistrationController extends BaseController {
               throw new WebException(
                   Responses.badRequest(Responses.error("invalid_client_metadata", problem)));
             });
+    checkRedirectUris(metadata.get("redirect_uris"), "invalid_redirect_uri");
+    checkRedirectUris(metadata.get("post_logout_redirect_uris"), "invalid_client_metadata");
   }
 
-  private void requireObbCertIfObbClient(Http.Request request, String clientId) {
-    if (!config.obbEnabled()) {
+  private static void checkRedirectUris(Object value, String errorCode) {
+    if (!(value instanceof List<?> list)) {
       return;
+    }
+    for (Object item : list) {
+      if (item instanceof String uri) {
+        RedirectUris.problem(uri)
+            .ifPresent(
+                problem -> {
+                  throw new WebException(Responses.badRequest(Responses.error(errorCode, problem)));
+                });
+      }
+    }
+  }
+
+  private boolean requireObbCertIfObbClient(Http.Request request, String clientId) {
+    if (!config.obbEnabled()) {
+      return false;
     }
     Client client;
     try {
       client = api().getClient(clientId);
     } catch (RuntimeException e) {
-      return; // Authlete's registration API will report unknown clients itself.
+      return false; // Authlete's registration API will report unknown clients itself.
     }
     if (client != null
         && client.getCustomMetadata() != null
         && client.getCustomMetadata().contains("\"software_roles\"")) {
       validateCertificate(requests.clientCertificateChain(request));
+      return true;
     }
+    return false;
   }
 
   private void validateCertificate(String[] chain) {

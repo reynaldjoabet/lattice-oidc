@@ -3,12 +3,16 @@ package com.lattice.oidc.controllers;
 import com.authlete.common.dto.BackchannelAuthenticationRequest;
 import com.authlete.common.dto.BackchannelAuthenticationResponse;
 import com.authlete.common.web.BasicCredentials;
+import com.authlete.common.web.BearerToken;
 import com.lattice.oidc.common.JsonHelpers;
+import com.lattice.oidc.common.LatticeConfig;
 import com.lattice.oidc.common.Requests;
 import com.lattice.oidc.common.Responses;
 import com.lattice.oidc.handlers.AuthenticationDevice;
 import com.lattice.oidc.handlers.CibaHandler;
 import jakarta.inject.Inject;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -35,12 +39,15 @@ import play.mvc.Result;
 public final class CibaController extends BaseController {
 
   private static final String CHALLENGE = "Basic realm=\"backchannel/authentication\"";
+  private static final String CALLBACK_CHALLENGE = "Bearer realm=\"backchannel/callback\"";
 
   private final CibaHandler ciba;
+  private final LatticeConfig config;
 
   @Inject
-  public CibaController(CibaHandler ciba) {
+  public CibaController(CibaHandler ciba, LatticeConfig config) {
     this.ciba = ciba;
+    this.config = config;
   }
 
   /** The backchannel authentication endpoint. */
@@ -103,6 +110,23 @@ public final class CibaController extends BaseController {
    */
   @BodyParser.Of(BodyParser.TolerantText.class)
   public CompletionStage<Result> callback(Http.Request request) {
+    if (config.ciba().mode() != LatticeConfig.CibaMode.ASYNC) {
+      return java.util.concurrent.CompletableFuture.completedFuture(notFound());
+    }
+    Optional<String> expectedSecret = config.ciba().callbackSecret();
+    if (expectedSecret.isPresent()) {
+      String presented = BearerToken.parse(Requests.authorization(request));
+      if (presented == null
+          || !MessageDigest.isEqual(
+              expectedSecret.get().getBytes(StandardCharsets.UTF_8),
+              presented.getBytes(StandardCharsets.UTF_8))) {
+        return java.util.concurrent.CompletableFuture.completedFuture(
+            Responses.unauthorized(
+                Responses.error("invalid_token", "Callback authentication required."),
+                CALLBACK_CHALLENGE,
+                null));
+      }
+    }
     String body = request.body().asText();
     return async(
         () -> {

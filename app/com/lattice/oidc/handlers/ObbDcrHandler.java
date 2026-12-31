@@ -15,6 +15,7 @@ import com.nimbusds.jwt.SignedJWT;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.net.URI;
+import java.time.Duration;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import play.Environment;
 
 /**
  * Dynamic client registration rules of Open Banking Brasil.
@@ -152,12 +155,27 @@ public final class ObbDcrHandler {
       "https://keystore.sandbox.directory.openbankingbrasil.org.br/openbanking.jwks";
   private static final String PRODUCTION_JWKS =
       "https://keystore.directory.openbankingbrasil.org.br/openbanking.jwks";
+  private static final long JWKS_CACHE_MILLIS = Duration.ofMinutes(10).toMillis();
+  private static final long JWKS_MIN_REFRESH_MILLIS = Duration.ofSeconds(30).toMillis();
+
+  private record CachedJwks(JWKSet jwks, long fetchedAt) {}
 
   private final LatticeConfig config;
+  private final boolean isProd;
+  private final Map<String, CachedJwks> jwksCache = new ConcurrentHashMap<>();
 
   @Inject
+  public ObbDcrHandler(LatticeConfig config, Environment environment) {
+    this(config, environment.isProd());
+  }
+
   public ObbDcrHandler(LatticeConfig config) {
+    this(config, false);
+  }
+
+  ObbDcrHandler(LatticeConfig config, boolean isProd) {
     this.config = config;
+    this.isProd = isProd;
   }
 
   /** Whether the body carries a software statement whose JWKS is hosted by the OBB directory. */
@@ -207,14 +225,12 @@ public final class ObbDcrHandler {
       throw error(
           "invalid_software_statement", "The software statement must be signed with PS256.");
     }
-    JWKSet jwks;
     String location = directoryJwks(statement);
-    try {
-      jwks = JWKSet.load(URI.create(location).toURL(), 10_000, 10_000, 1_000_000);
-    } catch (Exception e) {
-      throw error("server_error", "Failed to fetch the directory JWK Set.", 500);
+    List<JWK> keys = selectKeys(location, statement, false);
+    if (keys.isEmpty()) {
+      // Unknown kid: refresh the cached directory JWKS once (rate-limited).
+      keys = selectKeys(location, statement, true);
     }
-    List<JWK> keys = new JWKSelector(JWKMatcher.forJWSHeader(statement.getHeader())).select(jwks);
     if (keys.size() != 1 || !(keys.get(0) instanceof RSAKey rsa)) {
       throw error(
           "invalid_software_statement",
@@ -230,9 +246,42 @@ public final class ObbDcrHandler {
     return statement;
   }
 
+  private List<JWK> selectKeys(String location, SignedJWT statement, boolean forceRefresh) {
+    JWKSet jwks = loadJwks(location, forceRefresh);
+    return new JWKSelector(JWKMatcher.forJWSHeader(statement.getHeader())).select(jwks);
+  }
+
+  private JWKSet loadJwks(String location, boolean forceRefresh) {
+    long now = System.currentTimeMillis();
+    CachedJwks cached = jwksCache.get(location);
+    if (cached != null) {
+      long age = now - cached.fetchedAt();
+      if (!forceRefresh && age < JWKS_CACHE_MILLIS) {
+        return cached.jwks();
+      }
+      if (forceRefresh && age < JWKS_MIN_REFRESH_MILLIS) {
+        return cached.jwks();
+      }
+    }
+    try {
+      JWKSet fresh = JWKSet.load(URI.create(location).toURL(), 10_000, 10_000, 1_000_000);
+      jwksCache.put(location, new CachedJwks(fresh, now));
+      return fresh;
+    } catch (Exception e) {
+      if (cached != null) {
+        return cached.jwks();
+      }
+      throw error("server_error", "Failed to fetch the directory JWK Set.", 500);
+    }
+  }
+
   private String directoryJwks(SignedJWT statement) {
     if (config.obbDirectoryJwksUri().isPresent()) {
       return config.obbDirectoryJwksUri().get();
+    }
+    // Never trust an unverified software_environment claim to downgrade to sandbox keys in prod.
+    if (isProd) {
+      return PRODUCTION_JWKS;
     }
     try {
       return "production".equals(statement.getJWTClaimsSet().getStringClaim("software_environment"))

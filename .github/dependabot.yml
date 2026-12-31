@@ -8,7 +8,7 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 5
     labels:
       - dependencies
     commit-message:
@@ -36,7 +36,7 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 5
     labels:
       - dependencies
     commit-message:
@@ -44,3 +44,17 @@ updates:
     groups:
       actions-all:
         patterns: ["*"]
+
+  # Container images in Docker Compose (Caddy, PostgreSQL, Valkey, Prometheus, Grafana).
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    commit-message:
+      prefix: build(docker)

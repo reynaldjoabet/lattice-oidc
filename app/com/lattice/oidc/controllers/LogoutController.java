@@ -38,8 +38,17 @@ public final class LogoutController extends BaseController {
 
   /** The end session endpoint for the {@code GET} method. */
   public CompletionStage<Result> get(Http.Request request) {
-    Map<String, String[]> params = Requests.decode(Requests.rawQuery(request));
-    return async(() -> process(request, params, false));
+    return async(
+        () -> {
+          Map<String, String[]> params;
+          try {
+            params = Requests.decode(Requests.rawQuery(request));
+          } catch (IllegalArgumentException e) {
+            return Pages.message(
+                request, 400, "Logout failed", "The request parameters are malformed.");
+          }
+          return process(request, params, false);
+        });
   }
 
   /** The end session endpoint for the {@code POST} method (form-encoded parameters). */

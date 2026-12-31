@@ -64,6 +64,7 @@ services:
     environment:
       PUBLIC_BASE_URL: https://${LATTICE_DOMAIN:?set LATTICE_DOMAIN in .env}
       ALLOWED_HOST: ${LATTICE_DOMAIN:?set LATTICE_DOMAIN in .env}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
       PASSKEYS_RP_ID: ${LATTICE_DOMAIN:?set LATTICE_DOMAIN in .env}
       PASSKEYS_ORIGINS: https://${LATTICE_DOMAIN:?set LATTICE_DOMAIN in .env}
       DATABASE_URL: jdbc:postgresql://postgres:5432/lattice
@@ -145,6 +146,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     logging: *logging
 
   postgres:
@@ -206,12 +211,12 @@ services:
     networks:
       - backend
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     deploy:
       resources:
         limits:
@@ -234,6 +239,10 @@ services:
       - metrics_token
     networks:
       - backend
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     logging: *logging
 
   grafana:
@@ -259,6 +268,10 @@ services:
     networks:
       - backend
       - monitoring-ui
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     logging: *logging
 
 secrets:

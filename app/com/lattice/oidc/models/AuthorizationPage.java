@@ -346,7 +346,14 @@ public record AuthorizationPage(
   }
 
   private static Optional<String> uri(URI uri) {
-    return uri == null ? Optional.empty() : Optional.of(uri.toString());
+    if (uri == null || uri.getScheme() == null || uri.getHost() == null) {
+      return Optional.empty();
+    }
+    String scheme = uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+    if (!scheme.equals("https") && !scheme.equals("http")) {
+      return Optional.empty();
+    }
+    return Optional.of(uri.toString());
   }
 
   private static List<String> list(String[] values) {

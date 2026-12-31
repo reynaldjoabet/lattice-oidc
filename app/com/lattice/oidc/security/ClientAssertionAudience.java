@@ -55,6 +55,15 @@ public final class ClientAssertionAudience {
    * this server's issuer; empty when there is none, or it is acceptable.
    */
   public Optional<Result> refuse(Map<String, String[]> form) {
+    String[] assertions = form.get("client_assertion");
+    String[] types = form.get("client_assertion_type");
+    if ((assertions != null && assertions.length > 1) || (types != null && types.length > 1)) {
+      return Optional.of(
+          Responses.badRequest(
+              Responses.error(
+                  "invalid_request",
+                  "client_assertion and client_assertion_type must not be repeated.")));
+    }
     String assertion = first(form, "client_assertion");
     if (assertion == null || !JWT_BEARER.equals(first(form, "client_assertion_type"))) {
       return Optional.empty();

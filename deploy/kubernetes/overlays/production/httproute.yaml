@@ -14,12 +14,19 @@ spec:
   hostnames:
     - login.example.com
   rules:
-    # Keep /metrics off the internet: rewritten to a path Lattice doesn't serve, so it answers 404.
+    # Keep /metrics, /health/dependencies and internal CIBA async callbacks off the internet:
+    # rewritten to a path Lattice doesn't serve, so it answers 404.
     # (The Gateway API has no "deny"; this uses only the URLRewrite filter.)
     - matches:
         - path:
             type: PathPrefix
             value: /metrics
+        - path:
+            type: Exact
+            value: /health/dependencies
+        - path:
+            type: Exact
+            value: /api/backchannel/authentication/callback
       filters:
         - type: URLRewrite
           urlRewrite:

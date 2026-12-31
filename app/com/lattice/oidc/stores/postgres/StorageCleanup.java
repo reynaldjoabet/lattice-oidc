@@ -7,6 +7,9 @@ import com.typesafe.config.Config;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 import org.apache.pekko.actor.ActorSystem;
 import org.apache.pekko.actor.Cancellable;
@@ -30,6 +33,9 @@ public final class StorageCleanup {
   private final LatticeConfig config;
   private final Duration auditRetention;
   private final Metrics metrics;
+  private final AtomicBoolean running = new AtomicBoolean();
+  private final ReentrantLock runLock = new ReentrantLock();
+  private volatile boolean stopped;
 
   @Inject
   public StorageCleanup(
@@ -50,10 +56,15 @@ public final class StorageCleanup {
             .scheduler()
             .scheduleAtFixedRate(interval, interval, this::run, executionContext);
     lifecycle.addStopHook(
-        () -> {
-          task.cancel();
-          return java.util.concurrent.CompletableFuture.completedFuture(null);
-        });
+        () ->
+            CompletableFuture.runAsync(
+                () -> {
+                  stopped = true;
+                  task.cancel();
+                  // Wait for any in-flight batch to finish before PostgresDatabase closes HikariCP.
+                  runLock.lock();
+                  runLock.unlock();
+                }));
   }
 
   /** Rows deleted per statement, so a backlog never becomes one long DELETE holding many locks. */
@@ -63,7 +74,14 @@ public final class StorageCleanup {
   static final int MAX_BATCHES = 100;
 
   void run() {
+    if (stopped || !running.compareAndSet(false, true)) {
+      return;
+    }
+    runLock.lock();
     try {
+      if (stopped) {
+        return;
+      }
       long entries = deleteInBatches("ephemeral", "expires_at <= now()");
       long counters = deleteInBatches("counters", "window_ends_at <= now()");
       long consents = deleteInBatches("obb_consents", "keep_until <= now()");
@@ -87,6 +105,9 @@ public final class StorageCleanup {
     } catch (RuntimeException e) {
       metrics.storageCleanupFailure();
       LOG.warn("Storage cleanup failed: {}", e.getMessage());
+    } finally {
+      runLock.unlock();
+      running.set(false);
     }
   }
 
@@ -131,7 +152,7 @@ public final class StorageCleanup {
         "DELETE FROM %s WHERE ctid = ANY (ARRAY (SELECT ctid FROM %s WHERE %s LIMIT %d FOR UPDATE SKIP LOCKED))"
             .formatted(table, table, condition, BATCH);
     long deleted = 0;
-    for (int batch = 0; batch < MAX_BATCHES; batch++) {
+    for (int batch = 0; batch < MAX_BATCHES && !stopped; batch++) {
       int rows = database.update(sql, parameters);
       deleted += rows;
       if (rows < BATCH) {

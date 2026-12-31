@@ -58,7 +58,7 @@
   </appender>
 
   <logger name="play" level="INFO"/>
-  <logger name="application" level="DEBUG"/>
+  <logger name="application" level="INFO"/>
   <logger name="com.lattice.oidc" level="INFO"/>
   <logger name="access" level="INFO"/>
   <logger name="audit" level="INFO"/>

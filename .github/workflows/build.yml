@@ -69,7 +69,7 @@ jobs:
           restore-keys: sbt-lint-${{ runner.os }}-
 
       - name: Check formatting
-        run: sbt -v "scalafmtSbtCheck; scalafmtCheckAll"
+        run: sbt -v "fmtCheck"
 
   build:
     name: Java ${{ matrix.java-version }} (${{ matrix.java-distribution }})
@@ -126,8 +126,8 @@ jobs:
 
       # Compiled code comes from the build cache, but `testFull` always runs every test;
       # plain `test` would skip suites that already passed with the same inputs.
-      - name: Compile and test
-        run: sbt -v "Test/compile; testFull"
+      - name: Compile, test, and verify Docker staging
+        run: sbt -v "Test/compile; testFull; benchmarks/compile; Docker/stage"
 
       # Only one matrix job publishes the shared dependency cache.
       - name: Save dependencies

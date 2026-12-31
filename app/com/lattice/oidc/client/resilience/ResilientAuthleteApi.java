@@ -1,6 +1,7 @@
 package com.lattice.oidc.client.resilience;
 
 import com.authlete.common.api.AuthleteApi;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.function.IntSupplier;
 
@@ -28,5 +29,20 @@ public final class ResilientAuthleteApi {
             Proxy.newProxyInstance(
                 AuthleteApi.class.getClassLoader(), new Class<?>[] {AuthleteApi.class}, handler);
     return new Wrapped(api, handler::openBreakers);
+  }
+
+  /**
+   * Returns the underlying client behind the resilience proxy (bypassing cache and stale fallback),
+   * or {@code api} itself if it is not wrapped. Used by active health checks so outages are
+   * detected immediately instead of being masked by cached responses.
+   */
+  public static AuthleteApi unwrap(AuthleteApi api) {
+    if (api != null && Proxy.isProxyClass(api.getClass())) {
+      InvocationHandler handler = Proxy.getInvocationHandler(api);
+      if (handler instanceof ResilientAuthleteApiInvocationHandler resilient) {
+        return resilient.delegate();
+      }
+    }
+    return api;
   }
 }

@@ -205,6 +205,11 @@ public final class UserSessions {
       String method,
       boolean rememberMe) {
     boolean remembered = rememberMe && config.rememberMe().enabled();
+    if (request != null) {
+      // End any previous session carried by this browser cookie so re-authentication never leaves
+      // an orphaned session active server-side.
+      request.session().get(SESSION_ID).ifPresent(store::end);
+    }
     String sessionId = randomId();
     String browserId =
         request == null

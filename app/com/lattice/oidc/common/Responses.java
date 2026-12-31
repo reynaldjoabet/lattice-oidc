@@ -109,8 +109,8 @@ public final class Responses {
     return of(200, html, HTML, null)
         .withHeader(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action"
-                + " *");
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';"
+                + " base-uri 'none'; frame-ancestors 'none'; form-action *");
   }
 
   /** Bearer token error: the challenge goes into WWW-Authenticate, with no body (RFC 6750). */

@@ -14,6 +14,7 @@ import com.lattice.oidc.models.ConsoleClient;
 import com.lattice.oidc.models.User;
 import com.lattice.oidc.models.VerifiedClaimsData;
 import com.lattice.oidc.security.AuditService;
+import com.lattice.oidc.security.RedirectUris;
 import com.lattice.oidc.security.SecurityStats;
 import com.lattice.oidc.security.UserSessions;
 import com.lattice.oidc.security.UserSessions.LoginState;
@@ -158,12 +159,9 @@ public final class ConsoleController extends BaseController {
             if (value.isEmpty()) {
               continue;
             }
-            if (!validRedirect(value)) {
-              problems.add(
-                  "Redirect URI "
-                      + value
-                      + " must be an absolute HTTPS URL (http only for localhost) without a"
-                      + " fragment.");
+            Optional<String> problem = RedirectUris.problem(value);
+            if (problem.isPresent()) {
+              problems.add("Redirect URI " + value + ": " + problem.get());
             }
             redirectUris.add(value);
           }
@@ -488,24 +486,7 @@ public final class ConsoleController extends BaseController {
   }
 
   static boolean validRedirect(String value) {
-    try {
-      URI uri = URI.create(value);
-      if (uri.getFragment() != null || uri.getScheme() == null) {
-        return false;
-      }
-      if ("https".equals(uri.getScheme())) {
-        return uri.getHost() != null;
-      }
-      if ("http".equals(uri.getScheme())) {
-        return "localhost".equals(uri.getHost())
-            || "127.0.0.1".equals(uri.getHost())
-            || "[::1]".equals(uri.getHost());
-      }
-      // Private-use URI schemes of native apps (RFC 8252), e.g. com.example.app:/callback.
-      return uri.getScheme().contains(".");
-    } catch (IllegalArgumentException e) {
-      return false;
-    }
+    return RedirectUris.problem(value).isEmpty();
   }
 
   private static String reason(AuthleteApiException e) {

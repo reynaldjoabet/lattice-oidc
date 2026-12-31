@@ -40,6 +40,7 @@ public final class LatticeConfig {
       CibaMode mode,
       String baseUrl,
       Optional<String> workspace,
+      Optional<String> callbackSecret,
       double authTimeoutRatio,
       Duration requestTimeout,
       Duration pollInterval,
@@ -68,6 +69,7 @@ public final class LatticeConfig {
   private final Ciba ciba;
   private final Optional<String> identityProvidersFile;
   private final String credentialOfferEndpoint;
+  private final boolean vciOfferUiEnabled;
   private final boolean obbEnabled;
   private final List<String> obbRootCertificates;
   private final Optional<String> obbDirectoryJwksUri;
@@ -157,6 +159,7 @@ public final class LatticeConfig {
             CibaMode.valueOf(device.getString("mode").trim().toUpperCase()),
             stripSlash(device.getString("base-url")),
             optionalString(device, "workspace"),
+            optionalString(device, "callback-secret"),
             device.getDouble("auth-timeout-ratio"),
             device.getDuration("request-timeout"),
             device.getDuration("poll-interval"),
@@ -165,6 +168,7 @@ public final class LatticeConfig {
             List.copyOf(device.getDurationList("notification-retry-delays")));
     identityProvidersFile = optionalString(lattice, "identity-providers.file");
     credentialOfferEndpoint = lattice.getString("vci.credential-offer-endpoint");
+    vciOfferUiEnabled = lattice.getBoolean("vci.offer-ui.enabled");
     obbEnabled = lattice.getBoolean("obb.enabled");
     obbRootCertificates = lattice.getStringList("obb.root-certificates");
     obbDirectoryJwksUri = optionalString(lattice, "obb.directory-jwks-uri");
@@ -312,6 +316,10 @@ public final class LatticeConfig {
 
   public String credentialOfferEndpoint() {
     return credentialOfferEndpoint;
+  }
+
+  public boolean vciOfferUiEnabled() {
+    return vciOfferUiEnabled;
   }
 
   public boolean obbEnabled() {

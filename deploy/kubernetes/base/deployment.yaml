@@ -32,6 +32,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001 # the image's USER 1001:0, which owns the app's read-only files
+        runAsGroup: 1001
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
@@ -64,11 +65,23 @@ spec:
           command: ["/usr/bin/tini", "--", "bin/migrate-database"]
           args:
             - -Dconfig.file=/etc/lattice/production.conf
-          envFrom:
-            - configMapRef:
-                name: lattice-env
-            - secretRef:
-                name: lattice-secrets
+          # Least privilege: migrations only need database credentials, not signing/Authlete secrets.
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: lattice-env
+                  key: DATABASE_URL
+            - name: DATABASE_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: lattice-env
+                  key: DATABASE_USERNAME
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: lattice-secrets
+                  key: DATABASE_PASSWORD
           resources:
             requests:
               cpu: 100m

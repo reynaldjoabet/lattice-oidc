@@ -9,6 +9,7 @@ import jakarta.inject.Singleton;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** This server's issuer identifier and signing keys, as configured in Authlete (cached). */
 @Singleton
@@ -19,6 +20,7 @@ public final class ServerMetadata {
   private record Snapshot(Map<String, Object> configuration, JWKSet jwks, long expiresAt) {}
 
   private final Provider<AuthleteApi> api;
+  private final ReentrantLock refreshLock = new ReentrantLock();
   private volatile Snapshot snapshot;
 
   @Inject
@@ -29,7 +31,8 @@ public final class ServerMetadata {
   private Snapshot snapshot() {
     Snapshot s = snapshot;
     if (s == null || System.currentTimeMillis() >= s.expiresAt()) {
-      synchronized (this) {
+      refreshLock.lock();
+      try {
         s = snapshot;
         if (s == null || System.currentTimeMillis() >= s.expiresAt()) {
           Map<String, Object> configuration =
@@ -44,6 +47,8 @@ public final class ServerMetadata {
           s = new Snapshot(configuration, jwks, System.currentTimeMillis() + TTL.toMillis());
           snapshot = s;
         }
+      } finally {
+        refreshLock.unlock();
       }
     }
     return s;

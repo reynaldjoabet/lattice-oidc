@@ -4,12 +4,17 @@ import com.authlete.common.api.AuthleteApi;
 import com.authlete.common.api.AuthleteApiException;
 import com.authlete.common.dto.IntrospectionResponse;
 import com.authlete.common.dto.RevocationRequest;
+import com.authlete.common.dto.StandardIntrospectionResponse;
 import com.lattice.oidc.client.resilience.AuthleteCacheableMethods.CachePolicy;
+import com.lattice.oidc.common.JsonHelpers;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +65,7 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
   private final boolean breakerEnabled;
   private final int maxAttempts;
   private final long maxTotalMillis;
+  private final long configuredStaleMillis;
   private final ResilienceListener listener;
 
   ResilientAuthleteApiInvocationHandler(
@@ -67,8 +73,8 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
     this.delegate = delegate;
     this.listener = listener;
     this.cacheable = new AuthleteCacheableMethods(config);
-    this.cache =
-        new AuthleteResponseCache(config.getCacheStaleMillis(), config.getCacheMaxEntries());
+    this.configuredStaleMillis = config.getCacheStaleMillis();
+    this.cache = new AuthleteResponseCache(configuredStaleMillis, config.getCacheMaxEntries());
     this.retry = new AuthleteRetryPolicy();
     this.backoff =
         new AuthleteBackoff(
@@ -133,14 +139,21 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
         }
 
         if (policy != null) {
-          cache.put(policy.key, result, effectiveTtl(policy, result));
+          cacheResult(policy, result);
         }
 
         // Best-effort local eviction: once a revocation goes through,
         // this instance must stop serving cached introspection results
         // that still report the token as active.
-        if (cacheEnabled && "revocation".equals(method.getName())) {
-          evictIntrospectionEntriesForRevokedToken(args);
+        if (cacheEnabled) {
+          if ("revocation".equals(method.getName())) {
+            evictIntrospectionEntriesForRevokedToken(args);
+          } else if ("tokenRevoke".equals(method.getName())
+              || "tokenDelete".equals(method.getName())) {
+            cache.removeIf(
+                key ->
+                    key.startsWith("introspection::") || key.startsWith("standardIntrospection::"));
+          }
         }
 
         // The console edits clients; don't show a stale copy afterwards.
@@ -224,28 +237,49 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
   }
 
   /**
-   * Compute the TTL to store a freshly fetched value under, capping introspection results so a
-   * cached entry never reports a token as active past its own expiry.
+   * Stores a freshly fetched value in the cache, capping both fresh TTL and stale fallback duration
+   * by the token's expiry for introspection responses so an expired token is never served as active
+   * during an Authlete outage.
    */
-  private long effectiveTtl(CachePolicy policy, Object result) {
+  private void cacheResult(CachePolicy policy, Object result) {
     long ttl = policy.ttlMillis;
-
-    if (policy.capByTokenExpiry && result instanceof IntrospectionResponse) {
-      long expiresAt = ((IntrospectionResponse) result).getExpiresAt();
-
-      if (expiresAt > 0) {
-        long untilExpiry = expiresAt - System.currentTimeMillis();
-
-        // Already expired: do not cache at all.
+    long stale = configuredStaleMillis;
+    if (policy.capByTokenExpiry) {
+      long expiresAtMillis = tokenExpiresAtMillis(result);
+      if (expiresAtMillis > 0) {
+        long untilExpiry = expiresAtMillis - System.currentTimeMillis();
         if (untilExpiry <= 0) {
-          return 0;
+          return;
         }
-
         ttl = Math.min(ttl, untilExpiry);
+        stale = Math.min(stale, Math.max(0L, untilExpiry - ttl));
+      } else if (result instanceof StandardIntrospectionResponse) {
+        // Without a parseable exp (e.g. encrypted/signed JWT or inactive response), never serve
+        // stale beyond the fresh TTL.
+        stale = 0L;
       }
     }
+    cache.put(policy.key, result, ttl, stale);
+  }
 
-    return ttl;
+  private static long tokenExpiresAtMillis(Object result) {
+    if (result instanceof IntrospectionResponse ir) {
+      return ir.getExpiresAt();
+    }
+    if (result instanceof StandardIntrospectionResponse sir
+        && sir.getAction() == StandardIntrospectionResponse.Action.OK
+        && sir.getResponseContent() != null) {
+      try {
+        Map<String, Object> body = JsonHelpers.readMap(sir.getResponseContent());
+        Object exp = body.get("exp");
+        if (exp instanceof Number n && n.longValue() > 0) {
+          return n.longValue() * 1000L;
+        }
+      } catch (RuntimeException e) {
+        return 0L;
+      }
+    }
+    return 0L;
   }
 
   /**
@@ -265,12 +299,14 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
     }
 
     String prefix = "introspection::" + token + "|";
+    String encodedToken = URLEncoder.encode(token, StandardCharsets.UTF_8);
 
     int removed =
         cache.removeIf(
             key ->
                 key.startsWith(prefix)
-                    || (key.startsWith("standardIntrospection::") && key.contains(token)));
+                    || (key.startsWith("standardIntrospection::")
+                        && (key.contains(token) || key.contains(encodedToken))));
 
     if (removed > 0) {
       logger.debug("Evicted {} cached introspection entries for a revoked token.", removed);
@@ -365,6 +401,11 @@ class ResilientAuthleteApiInvocationHandler implements InvocationHandler {
     String name = method.getName();
 
     return !name.startsWith("get") && name.contains("Client") && !name.contains("Authorization");
+  }
+
+  /** Underlying non-resilient client (for active health probes that must bypass caching). */
+  AuthleteApi delegate() {
+    return delegate;
   }
 
   /** How many per-method breakers are open right now. */

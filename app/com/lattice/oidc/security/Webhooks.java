@@ -8,6 +8,7 @@ import com.typesafe.config.Config;
 import io.micrometer.core.instrument.Gauge;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import javax.crypto.Mac;
@@ -29,6 +31,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.apache.pekko.actor.ActorSystem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import play.inject.ApplicationLifecycle;
 import play.libs.ws.WSClient;
 
 /**
@@ -48,6 +51,9 @@ public final class Webhooks {
   private static final Logger LOG = LoggerFactory.getLogger(Webhooks.class);
   static final List<Duration> RETRY_DELAYS =
       List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2));
+
+  /** Maximum queued retries per endpoint, so an unreachable SIEM cannot exhaust heap memory. */
+  static final long MAX_PENDING_RETRIES = 1_000;
 
   /** One endpoint; {@code events} empty means every event. */
   public record Endpoint(String url, byte[] secret, Set<String> events) {
@@ -87,6 +93,7 @@ public final class Webhooks {
   private final AuthleteExecutionContext executionContext;
 
   private final Metrics metrics;
+  private volatile boolean stopped;
 
   @Inject
   public Webhooks(
@@ -94,12 +101,18 @@ public final class Webhooks {
       WSClient ws,
       ActorSystem actorSystem,
       AuthleteExecutionContext executionContext,
-      Metrics metrics) {
+      Metrics metrics,
+      ApplicationLifecycle lifecycle) {
     this.endpoints = endpoints(config.getConfig("lattice.webhooks"));
     this.ws = ws;
     this.actorSystem = actorSystem;
     this.executionContext = executionContext;
     this.metrics = metrics;
+    lifecycle.addStopHook(
+        () -> {
+          stopped = true;
+          return CompletableFuture.completedFuture(null);
+        });
     for (int index = 0; index < endpoints.size(); index++) {
       Endpoint endpoint = endpoints.get(index);
       Tracker tracker = new Tracker();
@@ -141,6 +154,17 @@ public final class Webhooks {
   }
 
   private static Endpoint endpoint(String url, String secret, List<String> events) {
+    try {
+      URI parsed = URI.create(url.trim());
+      String scheme = parsed.getScheme();
+      if (scheme == null
+          || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))
+          || parsed.getHost() == null) {
+        throw new IllegalArgumentException("Webhook URL must be an absolute http(s) URL: " + url);
+      }
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException("Webhook URL must be an absolute http(s) URL: " + url, e);
+    }
     if (secret.isBlank()) {
       throw new IllegalArgumentException(
           "Webhook " + url + " needs a secret, so receivers can verify deliveries");
@@ -149,7 +173,7 @@ public final class Webhooks {
         secret.startsWith("whsec_")
             ? Base64.getDecoder().decode(secret.substring("whsec_".length()))
             : secret.getBytes(StandardCharsets.UTF_8);
-    return new Endpoint(url, key, Set.copyOf(events));
+    return new Endpoint(url.trim(), key, Set.copyOf(events));
   }
 
   public boolean enabled() {
@@ -174,6 +198,9 @@ public final class Webhooks {
   }
 
   private void send(Endpoint endpoint, String id, long timestamp, String json, int attempt) {
+    if (stopped) {
+      return;
+    }
     ws.url(endpoint.url())
         .setFollowRedirects(false)
         .setRequestTimeout(Duration.ofSeconds(10))
@@ -197,7 +224,9 @@ public final class Webhooks {
               String reason = error != null ? error.getMessage() : "HTTP " + response.getStatus();
               tracker.lastErrorAt = Instant.now();
               tracker.lastError = reason;
-              if (attempt < RETRY_DELAYS.size()) {
+              if (!stopped
+                  && attempt < RETRY_DELAYS.size()
+                  && tracker.retrying.get() < MAX_PENDING_RETRIES) {
                 tracker.retrying.incrementAndGet();
                 record(endpoint, "retry");
                 actorSystem

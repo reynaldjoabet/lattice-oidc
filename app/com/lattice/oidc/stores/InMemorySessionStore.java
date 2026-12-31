@@ -24,7 +24,16 @@ public final class InMemorySessionStore implements SessionStore {
 
   @Override
   public void create(Session session) {
-    sessions.values().removeIf(existing -> !live(existing));
+    sessions
+        .entrySet()
+        .removeIf(
+            entry -> {
+              if (!live(entry.getValue())) {
+                clients.remove(entry.getKey());
+                return true;
+              }
+              return false;
+            });
     sessions.put(session.id(), session);
   }
 
@@ -73,12 +82,17 @@ public final class InMemorySessionStore implements SessionStore {
 
   @Override
   public void addClient(String id, String clientIdentifier) {
-    if (sessions.containsKey(id)) {
-      clients
-          .computeIfAbsent(
-              id, ignored -> java.util.Collections.synchronizedSet(new LinkedHashSet<>()))
-          .add(clientIdentifier);
-    }
+    sessions.computeIfPresent(
+        id,
+        (key, session) -> {
+          if (live(session)) {
+            clients
+                .computeIfAbsent(
+                    key, ignored -> java.util.Collections.synchronizedSet(new LinkedHashSet<>()))
+                .add(clientIdentifier);
+          }
+          return session;
+        });
   }
 
   @Override

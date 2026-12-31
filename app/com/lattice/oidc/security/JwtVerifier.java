@@ -73,6 +73,21 @@ public final class JwtVerifier {
    */
   public JWTClaimsSet verify(String token, Set<String> audiences, boolean allowExpired)
       throws InvalidJwtException {
+    return verify(token, audiences, allowExpired, false);
+  }
+
+  /**
+   * As {@link #verify(String, Set, boolean)}, but only accepts JWTs issued by this server itself
+   * (never external {@code lattice.trusted-jwt-issuers}). Used for {@code id_token_hint} on logout.
+   */
+  public JWTClaimsSet verifyLocal(String token, Set<String> audiences, boolean allowExpired)
+      throws InvalidJwtException {
+    return verify(token, audiences, allowExpired, true);
+  }
+
+  private JWTClaimsSet verify(
+      String token, Set<String> audiences, boolean allowExpired, boolean localOnly)
+      throws InvalidJwtException {
     JWT jwt;
     try {
       jwt = JWTParser.parse(token);
@@ -92,7 +107,7 @@ public final class JwtVerifier {
       throw new InvalidJwtException("The JWT has no 'iss' claim.");
     }
     JWKSource<SecurityContext> keys =
-        keysFor(issuer)
+        keysFor(issuer, localOnly)
             .orElseThrow(
                 () -> new InvalidJwtException("The issuer '" + issuer + "' is not trusted."));
 
@@ -126,10 +141,10 @@ public final class JwtVerifier {
     }
   }
 
-  private Optional<JWKSource<SecurityContext>> keysFor(String issuer) {
+  private Optional<JWKSource<SecurityContext>> keysFor(String issuer, boolean localOnly) {
     if (issuer.equals(server.issuer())) {
       return Optional.of(new ImmutableJWKSet<>(server.jwks()));
     }
-    return Optional.ofNullable(trusted.get(issuer));
+    return localOnly ? Optional.empty() : Optional.ofNullable(trusted.get(issuer));
   }
 }

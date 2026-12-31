@@ -85,8 +85,9 @@ public final class InMemorySecondFactorStore implements SecondFactorStore {
 
   @Override
   public void replaceRecoveryCodes(String subject, List<String> codeHashes) {
-    recoveryCodes.put(subject, ConcurrentHashMap.newKeySet());
-    recoveryCodes.get(subject).addAll(codeHashes);
+    Set<String> fresh = ConcurrentHashMap.newKeySet(codeHashes.size());
+    fresh.addAll(codeHashes);
+    recoveryCodes.put(subject, fresh);
   }
 
   @Override

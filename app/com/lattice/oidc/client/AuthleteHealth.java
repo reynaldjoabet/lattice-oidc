@@ -1,6 +1,7 @@
 package com.lattice.oidc.client;
 
 import com.authlete.common.api.AuthleteApi;
+import com.lattice.oidc.client.resilience.ResilientAuthleteApi;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
@@ -35,7 +36,8 @@ public final class AuthleteHealth {
       return Map.of("status", "DOWN", "reason", "not configured");
     }
     try {
-      authlete.getServiceConfiguration(false);
+      // Bypass response cache and stale fallback so real outages show up immediately.
+      ResilientAuthleteApi.unwrap(authlete).getServiceConfiguration(false);
       return Map.of("status", "UP");
     } catch (RuntimeException e) {
       LOG.warn("Authlete check failed: {}", e.getMessage());

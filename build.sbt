@@ -57,11 +57,8 @@ val jacksonOverrides =
 ThisBuild / dependencyOverrides ++= jacksonOverrides
 
 ThisBuild / libraryDependencies ++= Seq(
-  javaForms,
-  jodaForms,
   guice,
   javaWs,
-  javaJdbc,
   javaCore,
   logback,
   caffeine,
@@ -85,17 +82,10 @@ ThisBuild / libraryDependencies ++= Seq(
   Dependencies.mail.angusMail,
   Dependencies.json.jackson3.core,
   Dependencies.json.jackson3.databind,
-  Dependencies.json.jackson3.xml,
   Dependencies.json.jsonSmart,
   Dependencies.qrCodes.zxing,
   Dependencies.domain.uuidGenerator,
-  Dependencies.validation.api,
-  Dependencies.validation.commonsValidator,
-  Dependencies.scheduling.cronUtils,
-  Dependencies.yaml.snakeyaml,
   Dependencies.observability.micrometerPrometheus,
-  Dependencies.observability.kamon.bundle,
-  Dependencies.observability.kamon.prometheus,
   Dependencies.testing.testcontainersPostgres
 )
 

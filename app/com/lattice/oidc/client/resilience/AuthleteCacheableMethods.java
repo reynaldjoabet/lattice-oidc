@@ -112,7 +112,7 @@ class AuthleteCacheableMethods {
   private CachePolicy serviceConfiguration(Object[] args, int argc) {
     long ttl = config.getCacheTtlServiceConfiguration();
 
-    if (argc == 1 && args[0] instanceof ServiceConfigurationRequest) {
+    if (argc >= 1 && args[0] instanceof ServiceConfigurationRequest) {
       ServiceConfigurationRequest req = (ServiceConfigurationRequest) args[0];
       String detail = req.isPretty() + "|" + req.getPatch();
       return key("getServiceConfiguration", detail, ttl, false);

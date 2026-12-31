@@ -13,9 +13,11 @@ import com.lattice.oidc.security.LoginService;
 import com.lattice.oidc.security.UserSessions;
 import com.lattice.oidc.security.UserSessions.LoginState;
 import jakarta.inject.Inject;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
@@ -47,27 +49,36 @@ public final class CredentialOfferController extends BaseController {
     this.config = config;
   }
 
-  public Result form(Http.Request request) {
-    Optional<String> user =
-        sessions.current(request).map(loginState -> loginState.user().displayName());
-    CredentialOfferForm form =
-        new CredentialOfferForm(
-            DEFAULT_IDS,
-            false,
-            true,
-            true,
-            "",
-            "numeric",
-            "",
-            0,
-            config.credentialOfferEndpoint(),
-            user,
-            Optional.empty(),
-            Optional.empty());
-    return page(request, 200, form);
+  public CompletionStage<Result> form(Http.Request request) {
+    if (!config.vciOfferUiEnabled()) {
+      return java.util.concurrent.CompletableFuture.completedFuture(notFound());
+    }
+    return async(
+        () -> {
+          Optional<String> user =
+              sessions.current(request).map(loginState -> loginState.user().displayName());
+          CredentialOfferForm form =
+              new CredentialOfferForm(
+                  DEFAULT_IDS,
+                  false,
+                  true,
+                  true,
+                  "",
+                  "numeric",
+                  "",
+                  0,
+                  config.credentialOfferEndpoint(),
+                  user,
+                  Optional.empty(),
+                  Optional.empty());
+          return page(request, 200, form);
+        });
   }
 
   public CompletionStage<Result> create(Http.Request request) {
+    if (!config.vciOfferUiEnabled()) {
+      return java.util.concurrent.CompletableFuture.completedFuture(notFound());
+    }
     return async(
         () -> {
           Map<String, String[]> f = Requests.form(request);
@@ -109,7 +120,24 @@ public final class CredentialOfferController extends BaseController {
             sessions.login(
                 user, System.currentTimeMillis() / 1000L, null, sessionOut, request, "Password");
           }
+          Optional<Result> gated = flow.gate(user, "offer");
+          if (gated.isPresent()) {
+            return sessions.apply(gated.get(), request, sessionOut);
+          }
           Optional<String> shown = Optional.of(user.displayName());
+          if (!validOfferEndpoint(form.endpoint())) {
+            return sessions.apply(
+                page(
+                    request,
+                    400,
+                    withError(
+                        form,
+                        shown,
+                        "Credential offer endpoint must use openid-credential-offer:// or"
+                            + " https://.")),
+                request,
+                sessionOut);
+          }
 
           String[] ids;
           try {
@@ -177,13 +205,38 @@ public final class CredentialOfferController extends BaseController {
                   Optional.of(created));
           return sessions.apply(
               Responses.of(
-                  200,
-                  views.html.oidc.credentialOfferResult.render(done, created, request).body(),
-                  Responses.HTML,
-                  null),
+                      200,
+                      views.html.oidc.credentialOfferResult.render(done, created, request).body(),
+                      Responses.HTML,
+                      null)
+                  .withHeader(CACHE_CONTROL, "no-store"),
               request,
               sessionOut);
         });
+  }
+
+  static boolean validOfferEndpoint(String endpoint) {
+    if (endpoint == null || endpoint.isBlank()) {
+      return false;
+    }
+    String trimmed = endpoint.trim();
+    if (trimmed.equals("openid-credential-offer://")) {
+      return true;
+    }
+    try {
+      URI uri = URI.create(trimmed);
+      String scheme = uri.getScheme();
+      if (scheme == null) {
+        return false;
+      }
+      String lower = scheme.toLowerCase(Locale.ROOT);
+      if ("openid-credential-offer".equals(lower)) {
+        return true;
+      }
+      return "https".equals(lower) && uri.getHost() != null;
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
   private static CredentialOfferForm withError(
@@ -222,6 +275,10 @@ public final class CredentialOfferController extends BaseController {
 
   private static Result page(Http.Request request, int status, CredentialOfferForm form) {
     return Responses.of(
-        status, views.html.oidc.credentialOffer.render(form, request).body(), Responses.HTML, null);
+            status,
+            views.html.oidc.credentialOffer.render(form, request).body(),
+            Responses.HTML,
+            null)
+        .withHeader(CACHE_CONTROL, "no-store");
   }
 }

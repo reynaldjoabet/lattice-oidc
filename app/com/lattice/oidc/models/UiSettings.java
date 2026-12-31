@@ -27,9 +27,9 @@ public record UiSettings(
     Config ui = root.getConfig("lattice.ui");
     return new UiSettings(
         ui.getString("brand-name"),
-        optionalString(ui, "privacy-url"),
-        optionalString(ui, "terms-url"),
-        optionalString(ui, "help-url"),
+        safeLink(ui, "privacy-url"),
+        safeLink(ui, "terms-url"),
+        safeLink(ui, "help-url"),
         root.getBoolean("lattice.session.remember-me.enabled"));
   }
 
@@ -41,8 +41,25 @@ public record UiSettings(
     return privacyUrl.isPresent() || termsUrl.isPresent() || helpUrl.isPresent();
   }
 
-  private static Optional<String> optionalString(Config config, String path) {
+  private static Optional<String> safeLink(Config config, String path) {
     String value = config.getString(path).trim();
-    return value.isEmpty() ? Optional.empty() : Optional.of(value);
+    if (value.isEmpty()) {
+      return Optional.empty();
+    }
+    if (value.startsWith("/") && !value.startsWith("//")) {
+      return Optional.of(value);
+    }
+    try {
+      java.net.URI uri = java.net.URI.create(value);
+      String scheme = uri.getScheme();
+      if (scheme != null
+          && (scheme.equalsIgnoreCase("https") || scheme.equalsIgnoreCase("http"))
+          && uri.getHost() != null) {
+        return Optional.of(value);
+      }
+    } catch (IllegalArgumentException e) {
+      // Fall through to empty.
+    }
+    return Optional.empty();
   }
 }

@@ -5,6 +5,7 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.lattice.oidc.client.AuthleteApiProvider;
 import com.lattice.oidc.client.AuthleteSettings;
+import com.lattice.oidc.common.ProductionChecks;
 import com.typesafe.config.Config;
 import jakarta.inject.Singleton;
 import play.Environment;
@@ -28,6 +29,7 @@ public final class AuthleteModule extends AbstractModule {
   protected void configure() {
     if (environment.isProd()) {
       AuthleteSettings.from(config); // Fail fast on misconfiguration.
+      ProductionChecks.verify(config);
       bind(AuthleteApi.class).toProvider(AuthleteApiProvider.class).asEagerSingleton();
     } else {
       bind(AuthleteApi.class).toProvider(AuthleteApiProvider.class).in(Singleton.class);

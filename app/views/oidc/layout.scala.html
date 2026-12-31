@@ -57,9 +57,9 @@
         </div>
         @if(ui.hasFooterLinks()) {
           <footer class="site-footer">
-            @for(url <- ui.privacyUrl().toScala) { <a href="@url">Privacy</a> }
-            @for(url <- ui.termsUrl().toScala) { <a href="@url">Terms</a> }
-            @for(url <- ui.helpUrl().toScala) { <a href="@url">Help</a> }
+            @for(url <- ui.privacyUrl().toScala) { <a href="@url" rel="noopener noreferrer">Privacy</a> }
+            @for(url <- ui.termsUrl().toScala) { <a href="@url" rel="noopener noreferrer">Terms</a> }
+            @for(url <- ui.helpUrl().toScala) { <a href="@url" rel="noopener noreferrer">Help</a> }
           </footer>
         }
       </div>

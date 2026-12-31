@@ -17,6 +17,9 @@ public final class InMemoryCounterStore implements CounterStore {
   @Override
   public long increment(String key, Duration window) {
     Instant now = Instant.now();
+    if (counters.size() > 10_000) {
+      counters.values().removeIf(counter -> !counter.windowEndsAt().isAfter(now));
+    }
     return counters
         .compute(
             key,

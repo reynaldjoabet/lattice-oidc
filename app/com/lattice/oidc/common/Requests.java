@@ -219,7 +219,11 @@ public final class Requests {
       return null;
     }
     if (value.startsWith("-----BEGIN%20") || value.contains("%0A")) {
-      return URLDecoder.decode(value, StandardCharsets.UTF_8);
+      try {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
     }
     return value;
   }

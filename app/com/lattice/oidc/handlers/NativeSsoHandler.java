@@ -13,6 +13,9 @@ import com.lattice.oidc.stores.EphemeralStore;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -132,7 +135,10 @@ public final class NativeSsoHandler {
             .get(NAMESPACE, Digests.sha256Base64Url(presented))
             .map(entry -> JsonHelpers.read(entry.json(), Registered.class));
     if (known.isPresent()
-        && (presentedHash == null || Objects.equals(known.get().hash(), presentedHash))
+        && (presentedHash == null
+            || MessageDigest.isEqual(
+                known.get().hash().getBytes(StandardCharsets.UTF_8),
+                presentedHash.getBytes(StandardCharsets.UTF_8)))
         && Objects.equals(known.get().sessionId(), sessionId)) {
       return new DeviceSecret(presented, known.get().hash(), sessionId);
     }
@@ -146,13 +152,17 @@ public final class NativeSsoHandler {
   private DeviceSecret register(String sessionId) {
     String value = UserSessions.randomId();
     DeviceSecret deviceSecret = new DeviceSecret(value, Digests.sha256Base64Url(value), sessionId);
+    Duration ttl = config.sessionMaxLifespan();
+    if (config.rememberMe().enabled() && config.rememberMe().maxLifespan().compareTo(ttl) > 0) {
+      ttl = config.rememberMe().maxLifespan();
+    }
     store.put(
         NAMESPACE,
         deviceSecret.hash(),
         null,
         null,
         JsonHelpers.write(new Registered(deviceSecret.hash(), sessionId)),
-        config.sessionMaxLifespan());
+        ttl);
     return deviceSecret;
   }
 }

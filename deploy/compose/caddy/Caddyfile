@@ -9,8 +9,9 @@
 {$LATTICE_DOMAIN} {
 	encode zstd gzip
 
-	# Not public: Prometheus scrapes Lattice directly on the backend network.
-	@internal path /metrics /metrics/*
+	# Not public: Prometheus scrapes Lattice directly on the backend network, and internal
+	# dependency/callback endpoints are kept off the public internet.
+	@internal path /metrics /metrics/* /health/dependencies /api/backchannel/authentication/callback
 	respond @internal 404
 
 	# Caddy replaces any X-Forwarded-For the client sent with the client's real address, and sets

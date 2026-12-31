@@ -88,11 +88,12 @@ public final class LogoutHandler {
     Optional<String> state = optionalParameter(params, "state");
 
     // id_token_hint: an ID token previously issued by this server (it may have expired). It
-    // identifies the end-user and the client (aud/azp).
+    // identifies the end-user and the client (aud/azp). External trusted JWT issuers are never
+    // accepted as an id_token_hint.
     Optional<JWTClaimsSet> hintClaims = Optional.empty();
     if (hint.isPresent()) {
       try {
-        hintClaims = Optional.of(jwts.verify(hint.get(), null, true));
+        hintClaims = Optional.of(jwts.verifyLocal(hint.get(), null, true));
       } catch (JwtVerifier.InvalidJwtException e) {
         throw new InvalidLogoutRequest("The id_token_hint is invalid.");
       }
@@ -192,6 +193,12 @@ public final class LogoutHandler {
 
   /** Posts a logout token to the client, retrying after {@link #RETRY_DELAYS} if it fails. */
   private void deliver(String client, String uri, String logoutToken, int attempt) {
+    // Re-check before every attempt (including retries) against private/loopback DNS rebinding.
+    Optional<String> problem = OutboundUrls.problem(uri, config.outboundAllowPrivateAddresses());
+    if (problem.isPresent()) {
+      LOG.warn("Back-channel logout to client {} not sent to {}: {}", client, uri, problem.get());
+      return;
+    }
     ws.url(uri)
         .setFollowRedirects(false)
         .setRequestTimeout(config.backchannelLogoutTimeout())

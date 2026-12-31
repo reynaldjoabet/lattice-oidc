@@ -41,12 +41,27 @@ public final class TestController extends Controller {
         .asMap()
         .forEach(
             (name, values) -> {
-              boolean secret =
-                  name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("Cookie");
+              boolean secret = isSensitiveHeader(name);
               List<String> shown = secret ? List.of("<redacted>") : values;
               out.put(name, shown.size() == 1 ? shown.get(0) : shown);
             });
-    return ok(JsonHelpers.pretty(out)).as("application/json");
+    return ok(JsonHelpers.pretty(out))
+        .as("application/json")
+        .withHeader(CACHE_CONTROL, "no-store")
+        .withHeader(PRAGMA, "no-cache");
+  }
+
+  private static boolean isSensitiveHeader(String name) {
+    String lower = name.toLowerCase(java.util.Locale.ROOT);
+    return lower.equals("authorization")
+        || lower.equals("cookie")
+        || lower.equals("dpop")
+        || lower.equals("oauth-client-attestation")
+        || lower.equals("oauth-client-attestation-pop")
+        || lower.equals("x-client-cert")
+        || lower.startsWith("x-ssl-cert")
+        || lower.startsWith("client-cert")
+        || lower.startsWith("x-forwarded-client-cert");
   }
 
   /**
@@ -65,11 +80,14 @@ public final class TestController extends Controller {
     }
     try {
       obbCerts.validate(requests.clientCertificateChain(request));
-      return ok(JsonHelpers.pretty(Map.of("result", "succeeded"))).as("application/json");
+      return ok(JsonHelpers.pretty(Map.of("result", "succeeded")))
+          .as("application/json")
+          .withHeader(CACHE_CONTROL, "no-store");
     } catch (GeneralSecurityException e) {
       return ok(JsonHelpers.pretty(
               Map.of("result", "failed", "error_message", String.valueOf(e.getMessage()))))
-          .as("application/json");
+          .as("application/json")
+          .withHeader(CACHE_CONTROL, "no-store");
     }
   }
 }

@@ -357,6 +357,18 @@ public class IdentityBrokerTest {
   }
 
   @Test
+  public void unverifiedEmailDoesNotOfferAccountLinking() {
+    upstream.email = "john@example.com";
+    upstream.emailVerified = false;
+    Result page = consentPage();
+    Result back = callback(page, initiate(page));
+    assertEquals(200, back.status());
+    assertFalse(contentAsString(back).contains("You already have an account"));
+    assertFalse(contentAsString(back).contains("John Flibble Smith"));
+    assertTrue(loggedIn(back));
+  }
+
+  @Test
   public void keepingAccountsSeparateUsesTheBrokeredAccount() {
     upstream.email = "john@example.com";
     Result page = consentPage();

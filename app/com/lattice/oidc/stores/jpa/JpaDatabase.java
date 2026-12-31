@@ -105,7 +105,7 @@ public final class JpaDatabase {
         T result = work.apply(entityManager);
         transaction.commit();
         return result;
-      } catch (RuntimeException e) {
+      } catch (Throwable e) {
         if (transaction.isActive()) {
           transaction.rollback();
         }

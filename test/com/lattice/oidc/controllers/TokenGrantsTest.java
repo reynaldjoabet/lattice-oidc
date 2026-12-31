@@ -116,13 +116,29 @@ public class TokenGrantsTest {
 
   @Test
   public void exchangeOfJwtFromTrustedIssuerCreatesTokenForItsSubject() {
-    exchangeJwt(trusted.jwt(trusted.issuer, "alice", null));
+    exchangeJwt(trusted.jwt(trusted.issuer, "alice", ISSUER));
     Result r = tokenRequest();
     assertEquals(200, r.status());
     assertTrue(contentAsString(r).contains("urn:ietf:params:oauth:token-type:access_token"));
     TokenCreateRequest created = fake.lastRequest("tokenCreate");
     assertEquals("alice", created.getSubject());
     assertEquals(42L, created.getClientId());
+  }
+
+  @Test
+  public void exchangeOfAnotherClientsJwtAsTokenTypeJwtIsRefused() {
+    exchangeJwt(trusted.jwt(trusted.issuer, "alice", "other-app"));
+    Result r = tokenRequest();
+    assertEquals(400, r.status());
+    assertEquals(0, fake.count("tokenCreate"));
+  }
+
+  @Test
+  public void exchangeOfJwtWithoutAudienceIsRefused() {
+    exchangeJwt(trusted.jwt(trusted.issuer, "alice", null));
+    Result r = tokenRequest();
+    assertEquals(400, r.status());
+    assertEquals(0, fake.count("tokenCreate"));
   }
 
   @Test

@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import play.inject.Injector;
 
@@ -34,9 +35,16 @@ public final class DependencyChecks {
   /** How long one check may take. */
   static final Duration TIMEOUT = Duration.ofSeconds(5);
 
+  /** Minimum interval between live checks triggered by {@code /health/dependencies}. */
+  static final Duration CACHE_TTL = Duration.ofSeconds(5);
+
+  private record Snapshot(Map<String, Map<String, String>> results, long expiresAt) {}
+
   private final Map<String, Supplier<Map<String, String>>> checks = new LinkedHashMap<>();
   private final Map<String, AtomicInteger> up = new ConcurrentHashMap<>();
   private final AuthleteExecutionContext executionContext;
+  private final ReentrantLock cacheLock = new ReentrantLock();
+  private volatile Snapshot cached;
 
   @Inject
   public DependencyChecks(
@@ -76,6 +84,31 @@ public final class DependencyChecks {
       return Map.of("status", "UP");
     } catch (RuntimeException e) {
       return Map.of("status", "DOWN", "reason", "unreachable");
+    }
+  }
+
+  /**
+   * Returns a recently computed check result (within {@link #CACHE_TTL}) or runs a fresh check,
+   * preventing repeated {@code /health/dependencies} calls from amplifying load on backends.
+   */
+  public Map<String, Map<String, String>> runCached() {
+    long now = System.currentTimeMillis();
+    Snapshot current = cached;
+    if (current != null && now < current.expiresAt()) {
+      return current.results();
+    }
+    cacheLock.lock();
+    try {
+      now = System.currentTimeMillis();
+      current = cached;
+      if (current != null && now < current.expiresAt()) {
+        return current.results();
+      }
+      Map<String, Map<String, String>> results = run();
+      cached = new Snapshot(results, System.currentTimeMillis() + CACHE_TTL.toMillis());
+      return results;
+    } finally {
+      cacheLock.unlock();
     }
   }
 

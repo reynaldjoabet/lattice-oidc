@@ -38,6 +38,7 @@ public final class FakeUpstreamProvider implements AutoCloseable {
   public volatile String idTokenSubject = "alice";
   public volatile String userInfoSubject = "alice";
   public volatile String email = "alice@upstream.example";
+  public volatile boolean emailVerified = true;
 
   /** The ID token's auth_time (seconds since the epoch), or null to leave it out. */
   public volatile Long authTime;
@@ -80,7 +81,9 @@ public final class FakeUpstreamProvider implements AutoCloseable {
                     + "\",\"name\":\"Alice Upstream\","
                     + "\"email\":\""
                     + email
-                    + "\"}"));
+                    + "\",\"email_verified\":"
+                    + emailVerified
+                    + "}"));
     server.start();
   }
 
